@@ -836,6 +836,8 @@ export interface PowerSample {
   pvW: number | null;
   /** Leaving the house, floored at zero; null when no export sensor reported. */
   exportW: number | null;
+  /** What the producers' houses consume; null when no load sensor reported. */
+  loadW: number | null;
 }
 
 export interface CfAccessStatus {

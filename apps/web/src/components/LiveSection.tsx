@@ -233,6 +233,7 @@ export function LiveSection({
             purchaseRateByHour={purchaseRateByHour}
             ratePoints={showFeedInRate ? dayRateQuery.data : undefined}
             tomorrowRatePoints={showFeedInRate ? tomorrowRateQuery.data : undefined}
+            showLoad={showFeedInRate}
             showTomorrow={showTomorrow}
             dayView={dayView}
             onDayViewChange={setDayView}
@@ -260,6 +261,41 @@ const FORECAST_COLOR = PALETTE.forecast;
 // swatch is drawn from `fill` alone and would otherwise promise a dark block
 // where the chart shows a faint one.
 const REMAINING_FILL = PALETTE.forecastFill;
+// The house's consumption: in ink, solid, so it reads apart from the dashed
+// forecast in the neutral beside it, and wears no flow's colour of its own.
+const LOAD_COLOR = PALETTE.ink;
+
+/** Where the chosen series are remembered — per browser, a convenience only. */
+const HIDDEN_SERIES_KEY = "energy-manager.dayChart.hidden";
+
+/**
+ * Which of the day chart's series the viewer has switched off, by dataKey,
+ * kept in this browser. Storage that throws or is empty (a private window,
+ * a preview) just means everything is shown.
+ */
+function useHiddenSeries(): [ReadonlySet<string>, (key: string) => void] {
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => {
+    try {
+      const raw = window.localStorage.getItem(HIDDEN_SERIES_KEY);
+      return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      return new Set();
+    }
+  });
+  const toggle = (key: string) =>
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      try {
+        window.localStorage.setItem(HIDDEN_SERIES_KEY, JSON.stringify([...next]));
+      } catch {
+        // Not remembered, but still switched for this visit.
+      }
+      return next;
+    });
+  return [hidden, toggle];
+}
 /**
  * The feed-in rate line is painted by how good the rate is at each height
  * (shared/feedInBands.ts): a loss, poor, fair, good, and better than
@@ -381,16 +417,28 @@ interface LegendEntry {
  * swatch is the gradient again, drawn here, and reads as what the line
  * is: the bands from best down to loss. Labels in ink, not the series
  * colour, as everywhere.
+ *
+ * Given `onToggle`, each entry is a switch for its series: a series switched
+ * off stays in the legend, faded, so it can be switched back on.
  */
-function DayLegend({ payload }: { payload?: readonly LegendEntry[] }) {
+function DayLegend({
+  payload,
+  hidden,
+  onToggle,
+}: {
+  payload?: readonly LegendEntry[];
+  hidden?: ReadonlySet<string>;
+  onToggle?: (key: string) => void;
+}) {
   const id = useId().replace(/:/g, "");
+  const t = useT();
   return (
     <ul className="flex flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-3 text-xs text-slate-600">
       {(payload ?? []).map((entry) => {
         const key = String(entry.dataKey ?? entry.value);
         const isRate = entry.dataKey === "feedInRate";
-        return (
-          <li key={key} className="flex items-center gap-1.5">
+        const off = hidden?.has(key) ?? false;
+        const swatch = (
             <svg width={16} height={10} aria-hidden="true" className="shrink-0">
               {isRate ? (
                 <>
@@ -410,12 +458,40 @@ function DayLegend({ payload }: { payload?: readonly LegendEntry[] }) {
                   <rect x={0} y={3.5} width={16} height={3} rx={1.5} fill={`url(#${id})`} />
                 </>
               ) : entry.type === "line" ? (
-                <line x1={0} y1={5} x2={16} y2={5} stroke={entry.color} strokeWidth={2} strokeDasharray="4 2" />
+                // Dashed only for the forecast, as the line itself is.
+                <line
+                  x1={0}
+                  y1={5}
+                  x2={16}
+                  y2={5}
+                  stroke={entry.color}
+                  strokeWidth={2}
+                  strokeDasharray={entry.dataKey === "forecast" ? "4 2" : undefined}
+                />
               ) : (
                 <rect x={2} y={0} width={12} height={10} rx={2} fill={entry.color} />
               )}
             </svg>
-            {entry.value}
+        );
+        return (
+          <li key={key}>
+            {onToggle ? (
+              <button
+                type="button"
+                onClick={() => onToggle(key)}
+                aria-pressed={!off}
+                title={t("party.live.toggleSeries")}
+                className={`flex items-center gap-1.5 rounded px-1 hover:bg-slate-100 ${off ? "opacity-40 line-through" : ""}`}
+              >
+                {swatch}
+                {entry.value}
+              </button>
+            ) : (
+              <span className="flex items-center gap-1.5">
+                {swatch}
+                {entry.value}
+              </span>
+            )}
           </li>
         );
       })}
@@ -437,6 +513,7 @@ function DayCurveChart({
   purchaseRateByHour,
   ratePoints,
   tomorrowRatePoints,
+  showLoad = false,
   showTomorrow,
   dayView,
   onDayViewChange,
@@ -446,6 +523,8 @@ function DayCurveChart({
   ratePoints?: FeedInRatePoint[];
   /** Tomorrow's, likewise. */
   tomorrowRatePoints?: FeedInRatePoint[];
+  /** Whether the producers' house consumption may be drawn — the producer's own figure. */
+  showLoad?: boolean;
   tomorrow: TomorrowForecast | null;
   /** Undefined for a participant: see LiveSection's `showFeedInRate`. */
   feedInRateByHour?: Map<number, number>;
@@ -460,6 +539,9 @@ function DayCurveChart({
   // "tomorrow" while `showTomorrow` holds, so this never fights the user,
   // only a state that outlived the data behind it.
   const view = showTomorrow ? dayView : "today";
+  // What stayed with the plant is the owner's direct use; a participant sees
+  // it named as the producer's.
+  const keptLabel = t(showLoad ? "party.live.keptAtHome" : "party.live.keptAtHomeOther");
   // The finer picture whenever Home Assistant has it: today's needs the live
   // sensors' readings, and the hours stay as its fallback without them.
   // Tomorrow's needs none — a forecast and the rate, both already known.
@@ -561,7 +643,13 @@ function DayCurveChart({
           view === "tomorrow" ? (
             <PowerDayChart day={tomorrow!.day} forecast={tomorrow!.hourly} power={[]} ratePoints={tomorrowRatePoints} />
           ) : (
-            <PowerDayChart day={today.day} forecast={today.forecast} power={today.power} ratePoints={ratePoints} />
+            <PowerDayChart
+              day={today.day}
+              forecast={today.forecast}
+              power={today.power}
+              ratePoints={ratePoints}
+              showLoad={showLoad}
+            />
           )
         ) : (
           <ResponsiveContainer width="100%" height="100%">
@@ -612,7 +700,7 @@ function DayCurveChart({
                             {t("party.live.leftHouse")}: {p.exported == null ? "—" : `${formatKwh(p.exported, 2)} kWh`}
                           </p>
                           <p className="pl-2 text-slate-500">
-                            {t("party.live.keptAtHome")}: {p.kept == null ? "—" : `${formatKwh(p.kept, 2)} kWh`}
+                            {keptLabel}: {p.kept == null ? "—" : `${formatKwh(p.kept, 2)} kWh`}
                           </p>
                         </>
                       )}
@@ -668,7 +756,7 @@ function DayCurveChart({
                   />
                   <Bar
                     dataKey="kept"
-                    name={t("party.live.keptAtHome")}
+                    name={keptLabel}
                     stackId="made"
                     fill={KEPT_COLOR}
                     maxBarSize={28}
@@ -774,6 +862,8 @@ interface PowerRow {
   exp: number | null;
   /** kW: pv − exp, floored at zero — stacked on `exp`, so the stack's top is production. */
   kept: number | null;
+  /** kW: what the producers' houses consume. */
+  load: number | null;
   /** True for a reading's own row; pv/exp elsewhere are interpolated, so the stack has no holes. */
   sampled: boolean;
   /** kW: the hour's forecast as its mean power, at the hour's middle only. */
@@ -800,6 +890,7 @@ function PowerDayChart({
   forecast,
   power,
   ratePoints,
+  showLoad = false,
 }: {
   /** YYYY-MM-DD, the site's local day drawn. */
   day: string;
@@ -808,9 +899,18 @@ function PowerDayChart({
   power: PowerSample[];
   /** Undefined for a participant: see LiveSection's `showFeedInRate`. */
   ratePoints?: FeedInRatePoint[];
+  /**
+   * Whether the producers' house consumption may be drawn: the producer's
+   * own figure, so not for a participant — the same rule as the feed-in rate.
+   */
+  showLoad?: boolean;
 }) {
   const t = useT();
   const gradientId = useId().replace(/:/g, "");
+  const [hidden, toggle] = useHiddenSeries();
+  const loadShown = showLoad && !hidden.has("load") && power.some((s) => s.loadW != null);
+  // The owner's direct use; the producer's own use, to a participant.
+  const keptLabel = t(showLoad ? "party.live.keptAtHome" : "party.live.keptAtHomeOther");
 
   const model = useMemo(() => {
     const forecastByHour = new Map(forecast.map((h) => [h.hour, h.kwh]));
@@ -818,6 +918,7 @@ function PowerDayChart({
       t: Date.parse(s.ts),
       pv: s.pvW == null ? null : s.pvW / 1000,
       exp: s.exportW == null ? null : s.exportW / 1000,
+      load: s.loadW == null ? null : s.loadW / 1000,
     }));
     // The window: from the first instant with anything in it — sun, or a
     // forecast hour — to the last, on whole hours, so a night of zeros does
@@ -828,14 +929,16 @@ function PowerDayChart({
     const ends = [...lit, ...forecastHours.map((h) => zurichInstant(day, h + 1))];
     if (starts.length === 0) return null;
     const hourMs = 60 * 60 * 1000;
-    const start = Math.floor(Math.min(...starts) / hourMs) * hourMs;
-    const end = Math.ceil(Math.max(...ends) / hourMs) * hourMs;
+    // The house consumes around the clock: with its curve drawn, the window
+    // is the whole day, as Home Assistant's own chart shows it.
+    const start = loadShown ? zurichInstant(day, 0) : Math.floor(Math.min(...starts) / hourMs) * hourMs;
+    const end = loadShown ? zurichInstant(day, 24) : Math.ceil(Math.max(...ends) / hourMs) * hourMs;
 
     const rows = new Map<number, PowerRow>();
     const row = (at: number): PowerRow => {
       let r = rows.get(at);
       if (!r) {
-        r = { t: at, pv: null, exp: null, kept: null, sampled: false, forecast: null, remaining: null, feedInRate: null };
+        r = { t: at, pv: null, exp: null, kept: null, load: null, sampled: false, forecast: null, remaining: null, feedInRate: null };
         rows.set(at, r);
       }
       return r;
@@ -845,6 +948,7 @@ function PowerDayChart({
       const r = row(s.t);
       r.pv = s.pv;
       r.exp = s.exp;
+      r.load = s.load;
       r.sampled = true;
     }
     // What is still to come starts at the last reading — "now" — not at the
@@ -889,12 +993,13 @@ function PowerDayChart({
         const lerp = (x: number | null, y: number | null) => (x == null || y == null ? null : x + (y - x) * w);
         r.pv = lerp(a.pv, b.pv);
         r.exp = lerp(a.exp, b.exp);
+        r.load = lerp(a.load, b.load);
       }
       r.kept = r.pv == null ? null : Math.max(r.pv - (r.exp ?? 0), 0);
     }
 
     const span = (end - start) / hourMs;
-    const step = span > 10 ? 2 : 1;
+    const step = span > 16 ? 3 : span > 10 ? 2 : 1;
     const ticks: number[] = [];
     for (let at = start; at <= end; at += step * hourMs) ticks.push(at);
     return {
@@ -908,7 +1013,7 @@ function PowerDayChart({
       lastT: samples.length > 0 ? samples[samples.length - 1]!.t : null,
       hasSamples: samples.length > 0,
     };
-  }, [day, forecast, power, ratePoints]);
+  }, [day, forecast, power, ratePoints, loadShown]);
 
   if (!model) return null;
   const { rows, start, end, ticks, forecastByHour, rates, purchase, lastT, hasSamples } = model;
@@ -1003,8 +1108,14 @@ function PowerDayChart({
                       {t("party.live.leftHouse")}: {sample?.exp == null ? "—" : `${formatNumber(sample.exp, 2)} kW`}
                     </p>
                     <p className="pl-2 text-slate-500">
-                      {t("party.live.keptAtHome")}: {sample?.kept == null ? "—" : `${formatNumber(sample.kept, 2)} kW`}
+                      {keptLabel}: {sample?.kept == null ? "—" : `${formatNumber(sample.kept, 2)} kW`}
                     </p>
+                    {showLoad && sample?.load != null && (
+                      <p className="mt-1 text-slate-600">
+                        {t("party.live.consumption")}:{" "}
+                        <span className="font-semibold text-slate-900">{formatNumber(sample.load, 2)} kW</span>
+                      </p>
+                    )}
                   </>
                 )}
                 <p className="mt-1 text-slate-600">
@@ -1025,7 +1136,7 @@ function PowerDayChart({
             );
           }}
         />
-        <Legend content={<DayLegend />} />
+        <Legend content={<DayLegend hidden={hidden} onToggle={toggle} />} />
         <Area
           type="monotone"
           dataKey="remaining"
@@ -1033,37 +1144,22 @@ function PowerDayChart({
           stroke="none"
           fill={REMAINING_FILL}
           legendType="rect"
+          hide={hidden.has("remaining")}
           isAnimationActive={false}
           connectNulls
         />
-        {/* Stacked as the hourly bars are: what left the house at the foot,
-            in grid blue, and what stayed — used at home or put in the
-            battery — on top of it in the sun's yellow, so the stack's top
-            edge is what the panels deliver. Where the battery sends out
-            more than the panels make, the blue alone sets the height. */}
+        {/* What stayed — used at home or put in the battery — as a pale
+            area from the axis, in the sun's yellow; what the panels deliver
+            and what left the house for the vZEV as lines at their own
+            values, so each can be read off the axis directly. */}
         {hasSamples && (
           <>
             <Area
               type="linear"
-              dataKey="exp"
-              name={t("party.live.leftHouse")}
-              stackId="power"
-              stroke={EXPORTED_COLOR}
-              strokeWidth={1.5}
-              fill={EXPORTED_COLOR}
-              fillOpacity={0.35}
-              legendType="rect"
-              dot={false}
-              activeDot={false}
-              isAnimationActive={false}
-            />
-            <Area
-              type="linear"
               dataKey="kept"
-              name={t("party.live.keptAtHome")}
-              stackId="power"
-              stroke={KEPT_COLOR}
-              strokeWidth={2}
+              name={keptLabel}
+              hide={hidden.has("kept")}
+              stroke="none"
               fill={KEPT_COLOR}
               fillOpacity={0.3}
               legendType="rect"
@@ -1071,12 +1167,53 @@ function PowerDayChart({
               activeDot={false}
               isAnimationActive={false}
             />
+            <Line
+              type="linear"
+              dataKey="exp"
+              name={t("party.live.leftHouse")}
+              hide={hidden.has("exp")}
+              stroke={EXPORTED_COLOR}
+              strokeWidth={2}
+              dot={false}
+              activeDot={false}
+              isAnimationActive={false}
+              connectNulls
+            />
+            {/* What the panels deliver, as its own line: the stack's top edge
+                while both areas are shown, and still there when they are not. */}
+            <Line
+              type="linear"
+              dataKey="pv"
+              name={t("party.live.pvPower")}
+              hide={hidden.has("pv")}
+              stroke={KEPT_COLOR}
+              strokeWidth={2}
+              dot={false}
+              activeDot={false}
+              isAnimationActive={false}
+              connectNulls
+            />
+            {showLoad && power.some((s) => s.loadW != null) && (
+              <Line
+                type="linear"
+                dataKey="load"
+                name={t("party.live.consumption")}
+                hide={hidden.has("load")}
+                stroke={LOAD_COLOR}
+                strokeWidth={1.5}
+                dot={false}
+                activeDot={false}
+                isAnimationActive={false}
+                connectNulls
+              />
+            )}
           </>
         )}
         <Line
           type="monotone"
           dataKey="forecast"
           name={t("party.live.forecast")}
+          hide={hidden.has("forecast")}
           stroke={FORECAST_COLOR}
           strokeWidth={2}
           strokeDasharray="5 4"
@@ -1100,6 +1237,7 @@ function PowerDayChart({
             type="stepAfter"
             dataKey="feedInRate"
             name={t("calc.col.feedInRate")}
+            hide={hidden.has("feedInRate")}
             stroke={rateStroke}
             strokeWidth={2}
             dot={false}

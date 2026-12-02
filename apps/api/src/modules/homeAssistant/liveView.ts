@@ -140,7 +140,9 @@ interface PowerSensor {
  * back to the hours.
  */
 async function todaysPower(sensors: PowerSensor[], now: Date): Promise<PowerSample[]> {
-  const relevant = sensors.filter((s) => s.kind === "live_pv_power" || s.kind === "live_export_power");
+  const relevant = sensors.filter(
+    (s) => s.kind === "live_pv_power" || s.kind === "live_export_power" || s.kind === "live_load_power",
+  );
   if (relevant.length === 0) return [];
   const key = relevant
     .map((s) => `${s.kind}:${s.entityId}:${s.inverted ? 1 : 0}`)
@@ -151,23 +153,25 @@ async function todaysPower(sensors: PowerSensor[], now: Date): Promise<PowerSamp
   try {
     const start = localMidnight(now);
     const means = await fetchStatisticMeans([...new Set(relevant.map((s) => s.entityId))], start, now, "5minute");
-    const buckets = new Map<number, { pv: number | null; exp: number | null }>();
+    const buckets = new Map<number, { pv: number | null; exp: number | null; load: number | null }>();
     for (const s of relevant) {
       for (const b of means.get(s.entityId) ?? []) {
         const t = b.start.getTime();
-        const acc = buckets.get(t) ?? { pv: null, exp: null };
+        const acc = buckets.get(t) ?? { pv: null, exp: null, load: null };
         const value = s.inverted ? -b.mean : b.mean;
         if (s.kind === "live_pv_power") acc.pv = (acc.pv ?? 0) + value;
-        else acc.exp = (acc.exp ?? 0) + value;
+        else if (s.kind === "live_export_power") acc.exp = (acc.exp ?? 0) + value;
+        else acc.load = (acc.load ?? 0) + value;
         buckets.set(t, acc);
       }
     }
     const samples = [...buckets.entries()]
       .sort(([a], [b]) => a - b)
-      .map(([t, { pv, exp }]) => ({
+      .map(([t, { pv, exp, load }]) => ({
         ts: new Date(t).toISOString(),
         pvW: pv == null ? null : Math.max(Math.round(pv), 0),
         exportW: exp == null ? null : Math.max(Math.round(exp), 0),
+        loadW: load == null ? null : Math.max(Math.round(load), 0),
       }));
     powerCache.set(key, { at: now.getTime(), samples });
     return samples;
@@ -318,9 +322,15 @@ export async function getLiveEnergyView(siteId: string): Promise<LiveEnergyView 
   // "now" rather than stopping at the last finished 5-minute bucket.
   if (today && power.length > 0) {
     const pvNow = total("live_pv_power");
+    const loadNow = total("live_load_power");
     today.power = [
       ...power,
-      { ts: at, pvW: pvNow == null ? null : Math.max(pvNow, 0), exportW: gridOut == null ? null : Math.max(gridOut, 0) },
+      {
+        ts: at,
+        pvW: pvNow == null ? null : Math.max(pvNow, 0),
+        exportW: gridOut == null ? null : Math.max(gridOut, 0),
+        loadW: loadNow == null ? null : Math.max(loadNow, 0),
+      },
     ];
   }
 
