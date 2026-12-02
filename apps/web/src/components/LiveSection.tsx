@@ -264,6 +264,11 @@ const REMAINING_FILL = PALETTE.forecastFill;
 // The house's consumption: in ink, solid, so it reads apart from the dashed
 // forecast in the neutral beside it, and wears no flow's colour of its own.
 const LOAD_COLOR = PALETTE.ink;
+// The vZEV's members' draw in the vZEV's own violet, and what the feed-in
+// covered of it in the local green the whole app gives energy that stayed in
+// the vZEV (src/lib/palette.ts).
+const DRAW_COLOR = PALETTE.vzev;
+const COVERED_COLOR = PALETTE.local;
 
 /** Where the chosen series are remembered — per browser, a convenience only. */
 const HIDDEN_SERIES_KEY = "energy-manager.dayChart.hidden";
@@ -864,6 +869,10 @@ interface PowerRow {
   kept: number | null;
   /** kW: what the producers' houses consume. */
   load: number | null;
+  /** kW: what the vZEV's members draw at their meters, summed. */
+  draw: number | null;
+  /** kW: of that, what the feed-in covered. */
+  covered: number | null;
   /** True for a reading's own row; pv/exp elsewhere are interpolated, so the stack has no holes. */
   sampled: boolean;
   /** kW: the hour's forecast as its mean power, at the hour's middle only. */
@@ -909,6 +918,11 @@ function PowerDayChart({
   const gradientId = useId().replace(/:/g, "");
   const [hidden, toggle] = useHiddenSeries();
   const loadShown = showLoad && !hidden.has("load") && power.some((s) => s.loadW != null);
+  // The members' draw is a sum over all of them, never one household's: any
+  // viewer may see it, as the vZEV picture's "others" ring.
+  const hasDraw = power.some((s) => s.vzevDrawW != null);
+  const hasCovered = power.some((s) => (s.vzevCoveredW ?? 0) > 0);
+  const drawShown = hasDraw && !hidden.has("draw");
   // The owner's direct use; the producer's own use, to a participant.
   const keptLabel = t(showLoad ? "party.live.keptAtHome" : "party.live.keptAtHomeOther");
 
@@ -919,6 +933,8 @@ function PowerDayChart({
       pv: s.pvW == null ? null : s.pvW / 1000,
       exp: s.exportW == null ? null : s.exportW / 1000,
       load: s.loadW == null ? null : s.loadW / 1000,
+      draw: s.vzevDrawW == null ? null : s.vzevDrawW / 1000,
+      covered: s.vzevCoveredW == null ? null : s.vzevCoveredW / 1000,
     }));
     // The window: from the first instant with anything in it — sun, or a
     // forecast hour — to the last, on whole hours, so a night of zeros does
@@ -931,14 +947,27 @@ function PowerDayChart({
     const hourMs = 60 * 60 * 1000;
     // The house consumes around the clock: with its curve drawn, the window
     // is the whole day, as Home Assistant's own chart shows it.
-    const start = loadShown ? zurichInstant(day, 0) : Math.floor(Math.min(...starts) / hourMs) * hourMs;
-    const end = loadShown ? zurichInstant(day, 24) : Math.ceil(Math.max(...ends) / hourMs) * hourMs;
+    const wholeDay = loadShown || drawShown;
+    const start = wholeDay ? zurichInstant(day, 0) : Math.floor(Math.min(...starts) / hourMs) * hourMs;
+    const end = wholeDay ? zurichInstant(day, 24) : Math.ceil(Math.max(...ends) / hourMs) * hourMs;
 
     const rows = new Map<number, PowerRow>();
     const row = (at: number): PowerRow => {
       let r = rows.get(at);
       if (!r) {
-        r = { t: at, pv: null, exp: null, kept: null, load: null, sampled: false, forecast: null, remaining: null, feedInRate: null };
+        r = {
+          t: at,
+          pv: null,
+          exp: null,
+          kept: null,
+          load: null,
+          draw: null,
+          covered: null,
+          sampled: false,
+          forecast: null,
+          remaining: null,
+          feedInRate: null,
+        };
         rows.set(at, r);
       }
       return r;
@@ -949,6 +978,8 @@ function PowerDayChart({
       r.pv = s.pv;
       r.exp = s.exp;
       r.load = s.load;
+      r.draw = s.draw;
+      r.covered = s.covered;
       r.sampled = true;
     }
     // What is still to come starts at the last reading — "now" — not at the
@@ -994,6 +1025,8 @@ function PowerDayChart({
         r.pv = lerp(a.pv, b.pv);
         r.exp = lerp(a.exp, b.exp);
         r.load = lerp(a.load, b.load);
+        r.draw = lerp(a.draw, b.draw);
+        r.covered = lerp(a.covered, b.covered);
       }
       r.kept = r.pv == null ? null : Math.max(r.pv - (r.exp ?? 0), 0);
     }
@@ -1013,7 +1046,7 @@ function PowerDayChart({
       lastT: samples.length > 0 ? samples[samples.length - 1]!.t : null,
       hasSamples: samples.length > 0,
     };
-  }, [day, forecast, power, ratePoints, loadShown]);
+  }, [day, forecast, power, ratePoints, loadShown, drawShown]);
 
   if (!model) return null;
   const { rows, start, end, ticks, forecastByHour, rates, purchase, lastT, hasSamples } = model;
@@ -1116,6 +1149,17 @@ function PowerDayChart({
                         <span className="font-semibold text-slate-900">{formatNumber(sample.load, 2)} kW</span>
                       </p>
                     )}
+                    {sample?.draw != null && (
+                      <>
+                        <p className="mt-1 text-slate-600">
+                          {t("party.live.vzevDraw")}:{" "}
+                          <span className="font-semibold text-slate-900">{formatNumber(sample.draw, 2)} kW</span>
+                        </p>
+                        <p className="pl-2 text-slate-500">
+                          {t("party.live.vzevCovered")}: {formatNumber(sample.covered ?? 0, 2)} kW
+                        </p>
+                      </>
+                    )}
                   </>
                 )}
                 <p className="mt-1 text-slate-600">
@@ -1200,6 +1244,40 @@ function PowerDayChart({
                 name={t("party.live.consumption")}
                 hide={hidden.has("load")}
                 stroke={LOAD_COLOR}
+                strokeWidth={1.5}
+                dot={false}
+                activeDot={false}
+                isAnimationActive={false}
+                connectNulls
+              />
+            )}
+            {/* The vZEV's side: everything its members draw, and the part of
+                it the feed-in covered — the vZEV's own energy, in its green.
+                The covered area only once there is any: before the vZEV
+                exists, nothing is shared. */}
+            {hasCovered && (
+              <Area
+                type="linear"
+                dataKey="covered"
+                name={t("party.live.vzevCovered")}
+                hide={hidden.has("covered")}
+                stroke="none"
+                fill={COVERED_COLOR}
+                fillOpacity={0.3}
+                legendType="rect"
+                dot={false}
+                activeDot={false}
+                isAnimationActive={false}
+                connectNulls
+              />
+            )}
+            {hasDraw && (
+              <Line
+                type="linear"
+                dataKey="draw"
+                name={t("party.live.vzevDraw")}
+                hide={hidden.has("draw")}
+                stroke={DRAW_COLOR}
                 strokeWidth={1.5}
                 dot={false}
                 activeDot={false}

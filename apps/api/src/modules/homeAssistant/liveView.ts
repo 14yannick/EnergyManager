@@ -1,7 +1,7 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
-import type { HourKwh, LiveDayCurve, LiveEnergyView, PartySensorKind, PowerSample, TomorrowForecast } from "@energy-manager/shared";
+import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { isVzevMember, type HourKwh, type LiveDayCurve, type LiveEnergyView, type PartySensorKind, type PowerSample, type TomorrowForecast } from "@energy-manager/shared";
 import { db } from "../../db/client.js";
-import { intervalMetrics, sites } from "../../db/schema/index.js";
+import { intervalMetrics, parties, sites, tariffPeriods } from "../../db/schema/index.js";
 import { activeSensors } from "../partySensors/service.js";
 import { fetchHaNumericStates, fetchHaSunPosition, fetchSolarForecast, fetchStatisticMeans } from "./haClient.js";
 import { SITE_TZ, forecastForDay, localDayHour, mergeForecastSources } from "./forecastCurve.js";
@@ -126,9 +126,39 @@ const POWER_TTL_MS = 2 * 60 * 1000;
 const powerCache = new Map<string, { at: number; samples: PowerSample[] }>();
 
 interface PowerSensor {
+  partyId: string;
+  feedIn: boolean;
   entityId: string;
   kind: PartySensorKind;
   inverted: boolean;
+}
+
+/**
+ * What the vZEV's members draw at their meters, summed — from each member's
+ * import sensor, or, for a producer without one, the import side of their
+ * export sensor (the same meter, read the other way; see vzevView). `value`
+ * gives a sensor's reading, already turned by its `inverted` flag, or null.
+ * Null when no member's sensor said anything.
+ */
+function membersDraw(
+  sensors: PowerSensor[],
+  members: ReadonlySet<string>,
+  value: (s: PowerSensor) => number | null,
+): number | null {
+  let total: number | null = null;
+  for (const partyId of members) {
+    const own = sensors.filter((s) => s.partyId === partyId);
+    const imports = own.filter((s) => s.kind === "live_import_power");
+    const source = imports.length > 0 ? imports : own.filter((s) => s.kind === "live_export_power");
+    const values = source.map(value).filter((v): v is number => v != null);
+    if (values.length === 0) continue;
+    const draw =
+      imports.length > 0
+        ? values.reduce((sum, v) => sum + Math.max(v, 0), 0)
+        : Math.max(-values.reduce((sum, v) => sum + v, 0), 0);
+    total = (total ?? 0) + draw;
+  }
+  return total;
 }
 
 /**
@@ -139,45 +169,105 @@ interface PowerSensor {
  * an empty list when Home Assistant cannot be read, and the chart falls
  * back to the hours.
  */
-async function todaysPower(sensors: PowerSensor[], now: Date): Promise<PowerSample[]> {
-  const relevant = sensors.filter(
-    (s) => s.kind === "live_pv_power" || s.kind === "live_export_power" || s.kind === "live_load_power",
-  );
+async function todaysPower(
+  sensors: PowerSensor[],
+  members: ReadonlySet<string>,
+  vzevExists: boolean,
+  now: Date,
+): Promise<PowerSample[]> {
+  // The plant's figures are the producers' sensors; the draw is the members'.
+  const isPlant = (s: PowerSensor) =>
+    s.feedIn && (s.kind === "live_pv_power" || s.kind === "live_export_power" || s.kind === "live_load_power");
+  const isDraw = (s: PowerSensor) =>
+    members.has(s.partyId) && (s.kind === "live_import_power" || s.kind === "live_export_power");
+  const relevant = sensors.filter((s) => isPlant(s) || isDraw(s));
   if (relevant.length === 0) return [];
-  const key = relevant
-    .map((s) => `${s.kind}:${s.entityId}:${s.inverted ? 1 : 0}`)
-    .sort()
-    .join(",");
+  const key = [
+    ...relevant.map((s) => `${s.partyId}:${s.kind}:${s.entityId}:${s.inverted ? 1 : 0}`).sort(),
+    `members:${[...members].sort().join("|")}`,
+    `vzev:${vzevExists}`,
+  ].join(",");
   const cached = powerCache.get(key);
   if (cached && now.getTime() - cached.at < POWER_TTL_MS) return cached.samples;
   try {
     const start = localMidnight(now);
     const means = await fetchStatisticMeans([...new Set(relevant.map((s) => s.entityId))], start, now, "5minute");
-    const buckets = new Map<number, { pv: number | null; exp: number | null; load: number | null }>();
+    // Each bucket's mean per sensor, turned the way its flag says.
+    const byBucket = new Map<number, Map<string, number>>();
     for (const s of relevant) {
       for (const b of means.get(s.entityId) ?? []) {
         const t = b.start.getTime();
-        const acc = buckets.get(t) ?? { pv: null, exp: null, load: null };
-        const value = s.inverted ? -b.mean : b.mean;
-        if (s.kind === "live_pv_power") acc.pv = (acc.pv ?? 0) + value;
-        else if (s.kind === "live_export_power") acc.exp = (acc.exp ?? 0) + value;
-        else acc.load = (acc.load ?? 0) + value;
-        buckets.set(t, acc);
+        const values = byBucket.get(t) ?? new Map<string, number>();
+        values.set(s.entityId, b.mean);
+        byBucket.set(t, values);
       }
     }
-    const samples = [...buckets.entries()]
+    const read = (values: Map<string, number>) => (s: PowerSensor) => {
+      const v = values.get(s.entityId);
+      return v == null ? null : s.inverted ? -v : v;
+    };
+    const plantSum = (values: Map<string, number>, kind: PartySensorKind): number | null => {
+      const list = relevant
+        .filter((s) => s.feedIn && s.kind === kind)
+        .map(read(values))
+        .filter((v): v is number => v != null);
+      return list.length === 0 ? null : list.reduce((a, b) => a + b, 0);
+    };
+    const samples = [...byBucket.entries()]
       .sort(([a], [b]) => a - b)
-      .map(([t, { pv, exp, load }]) => ({
-        ts: new Date(t).toISOString(),
-        pvW: pv == null ? null : Math.max(Math.round(pv), 0),
-        exportW: exp == null ? null : Math.max(Math.round(exp), 0),
-        loadW: load == null ? null : Math.max(Math.round(load), 0),
-      }));
+      .map(([t, values]) => {
+        const pv = plantSum(values, "live_pv_power");
+        const exp = plantSum(values, "live_export_power");
+        const load = plantSum(values, "live_load_power");
+        const draw = membersDraw(relevant, members, read(values));
+        return powerSample(new Date(t).toISOString(), pv, exp, load, draw, vzevExists);
+      });
     powerCache.set(key, { at: now.getTime(), samples });
     return samples;
   } catch {
     return cached?.samples ?? [];
   }
+}
+
+/**
+ * One instant of the curve, from signed sums: the export and the draw
+ * floored at zero, and what the feed-in covered of the draw — the smaller
+ * of the two, as the vZEV shares it, and nothing before the vZEV exists.
+ */
+function powerSample(
+  ts: string,
+  pv: number | null,
+  exp: number | null,
+  load: number | null,
+  draw: number | null,
+  vzevExists: boolean,
+): PowerSample {
+  const exportW = exp == null ? null : Math.max(Math.round(exp), 0);
+  const vzevDrawW = draw == null ? null : Math.max(Math.round(draw), 0);
+  return {
+    ts,
+    pvW: pv == null ? null : Math.max(Math.round(pv), 0),
+    exportW,
+    loadW: load == null ? null : Math.max(Math.round(load), 0),
+    vzevDrawW,
+    vzevCoveredW: vzevDrawW == null ? null : vzevExists ? Math.min(exportW ?? 0, vzevDrawW) : 0,
+  };
+}
+
+/** Whether the vZEV exists at an instant: it does once its rate is in force. */
+async function vzevExistsAt(siteId: string, now: Date): Promise<boolean> {
+  const rows = await db
+    .select({ id: tariffPeriods.id })
+    .from(tariffPeriods)
+    .where(
+      and(
+        eq(tariffPeriods.siteId, siteId),
+        eq(tariffPeriods.kind, "neighbor_sell"),
+        lte(tariffPeriods.startTs, now),
+        gt(tariffPeriods.endTs, now),
+      ),
+    );
+  return rows.length > 0;
 }
 
 /** The instant the site's current local day began. */
@@ -265,10 +355,20 @@ export async function getLiveEnergyView(siteId: string): Promise<LiveEnergyView 
 
   // The producers' PV sensors, each turned the way its flag says.
   const pvSensors = sensors.filter((s) => s.feedIn && s.kind === "live_pv_power");
+  // The vZEV's members — whose draw the curve sums — and whether the vZEV
+  // exists yet, which decides whether the feed-in covered any of it.
+  const [siteParties, vzevExists] = await Promise.all([
+    db.select({ id: parties.id, role: parties.role }).from(parties).where(eq(parties.siteId, siteId)),
+    vzevExistsAt(siteId, now),
+  ]);
+  const members = new Set(siteParties.filter((p) => isVzevMember(p.role)).map((p) => p.id));
+  const drawIds = sensors
+    .filter((s) => members.has(s.partyId) && (s.kind === "live_import_power" || s.kind === "live_export_power"))
+    .map((s) => s.entityId);
   const [states, profiles, power] = await Promise.all([
-    fetchHaNumericStates(ids),
+    fetchHaNumericStates([...new Set([...ids, ...drawIds])]),
     pvSensors.length > 0 ? pvReferenceProfiles(pvSensors.map((s) => s.entityId), now) : Promise.resolve([]),
-    today ? todaysPower(sensors.filter((s) => s.feedIn), now) : Promise.resolve([]),
+    today ? todaysPower(sensors, members, vzevExists, now) : Promise.resolve([]),
   ]);
   // Several plants add up, as their output does. Null without a profile —
   // no sensor, or none of its history readable.
@@ -321,16 +421,13 @@ export async function getLiveEnergyView(siteId: string): Promise<LiveEnergyView 
   // The curve closes on this instant's own reading, so the line reaches
   // "now" rather than stopping at the last finished 5-minute bucket.
   if (today && power.length > 0) {
-    const pvNow = total("live_pv_power");
-    const loadNow = total("live_load_power");
+    const drawNow = membersDraw(sensors, members, (s) => {
+      const v = states.get(s.entityId);
+      return v == null ? null : s.inverted ? -v : v;
+    });
     today.power = [
       ...power,
-      {
-        ts: at,
-        pvW: pvNow == null ? null : Math.max(pvNow, 0),
-        exportW: gridOut == null ? null : Math.max(gridOut, 0),
-        loadW: loadNow == null ? null : Math.max(loadNow, 0),
-      },
+      powerSample(at, total("live_pv_power"), gridOut, total("live_load_power"), drawNow, vzevExists),
     ];
   }
 
