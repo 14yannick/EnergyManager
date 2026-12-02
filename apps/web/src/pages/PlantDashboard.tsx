@@ -411,6 +411,55 @@ function flowTotals(row: DailySavings | undefined): { chf: number; kwh: number }
   };
 }
 
+/**
+ * One savings row split into the stack's flows, in money and in energy —
+ * the same split for a period and for its comparison, so the two stacks
+ * can be read segment by segment.
+ */
+function revenueFlows(row: DailySavings | undefined): { chf: RevenueFlows; kwh: RevenueFlows } {
+  const batteryExportedKwh = row?.batteryDischargeExportedKwh ?? 0;
+  return {
+    chf: {
+      consumption: row?.directConsumptionRevenueChf ?? 0,
+      // Gross discharge value, *not* `batteryRevenueChf`: that one already
+      // nets off the charging opportunity cost, and the no-battery bar
+      // re-adds that same charged energy as export. Keeping the segment
+      // gross means the gap between the two bars is the battery's net
+      // contribution exactly once — and equals the Battery revenue card.
+      direct: row?.directExportRevenueChf ?? 0,
+      // Split by where it went: the house, at the purchase price it
+      // spared, and the grid, at the feed-in rate it fetched. Together
+      // still the gross discharge value.
+      battery: row?.batteryDischargeConsumedValueChf ?? 0,
+      batteryExport: row?.batteryDischargeExportedValueChf ?? 0,
+      // Everything the vZEV took: the participants' purchases, and what the
+      // producers drew back from their own feed-in — worth the purchase
+      // price less the vZEV rate their bill charges for it, nothing while
+      // there is no vZEV rate.
+      neighbor: (row?.neighborSellRevenueChf ?? 0) + (row?.ownVzevRevenueChf ?? 0),
+      rcp: row?.rcpFixedAdvantageChf ?? 0,
+    },
+    kwh: {
+      consumption: row?.directUseKwh ?? 0,
+      direct: (row?.exportedKwh ?? 0) - batteryExportedKwh,
+      battery: row?.batteryDischargeConsumedKwh ?? 0,
+      batteryExport: batteryExportedKwh,
+      neighbor: (row?.neighborConsumptionKwh ?? 0) + (row?.ownVzevKwh ?? 0),
+      rcp: 0,
+    },
+  };
+}
+
+/** The stack's flows bottom to top; the shared fixed costs are money only. */
+const STACK_FLOWS = ["rcp", "consumption", "direct", "battery", "batteryExport", "neighbor"] as const;
+const ENERGY_FLOWS = ["consumption", "direct", "battery", "batteryExport", "neighbor"] as const;
+/**
+ * The comparison stack: the same colours as the period's own, paler, and
+ * outlined in the previous-period grey — so it reads as the reference it is
+ * and can still be compared flow by flow.
+ */
+const PREV_FILL_OPACITY = 0.4;
+
 interface LegendEntry {
   value?: string;
   color?: string;
@@ -430,7 +479,14 @@ interface LegendEntry {
  * of `url(#kwhHatch-…)` still resolves against the chart's own defs — that is
  * how the kWh series keep their hatching here.
  */
-function RevenueLegend({ payload }: { payload?: readonly LegendEntry[] }) {
+function RevenueLegend({
+  payload,
+  comparisonLabel,
+}: {
+  payload?: readonly LegendEntry[];
+  /** The comparison period's name, when one is shown: its stack has one entry, as a pale bar outlined in grey. */
+  comparisonLabel?: string;
+}) {
   return (
     <ul className="flex flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-3">
       {/* A custom legend is handed every series, those marked
@@ -455,6 +511,14 @@ function RevenueLegend({ payload }: { payload?: readonly LegendEntry[] }) {
           </li>
         );
       })}
+      {comparisonLabel && (
+        <li key="previous" className="flex items-center gap-1.5 text-xs text-slate-600">
+          <svg width={12} height={12} aria-hidden="true" className="shrink-0">
+            <rect x={0.5} y={0.5} width={11} height={11} rx={2} fill={REVENUE_COLORS.direct} fillOpacity={PREV_FILL_OPACITY} stroke={PALETTE.previous} />
+          </svg>
+          {comparisonLabel}
+        </li>
+      )}
     </ul>
   );
 }
@@ -527,6 +591,13 @@ interface RevenuePeriod extends RevenueFlows {
   compareTotal: number | null;
   compareChf: number | null;
   compareKwh: number | null;
+  /**
+   * The comparison period split the same ways as this one's stack — in the
+   * bars' unit, and in kWh for the second column of the CHF + kWh view.
+   * Null while comparison is off, or where the comparison period is shorter.
+   */
+  prev: RevenueFlows | null;
+  prevKwh: RevenueFlows | null;
   /**
    * The feed-in price, in CHF/kWh: in the quarter-hour view the exact price
    * of that quarter, surcharges included; in any coarser view the price the
@@ -816,49 +887,26 @@ function RevenueBreakdownChart({
     queryFn: () => api.savings.daily(siteId, comparison!.from, comparison!.to, granularity),
     enabled: comparison != null,
   });
-  const compareTotals = useMemo(() => {
+  // The comparison's rows at each position, and their totals.
+  const compareRows = useMemo(() => {
     if (!comparison) return null;
     const byKey = new Map((compareQuery.data ?? []).map((r) => [r.date, r]));
-    return periodKeys(comparison.from, comparison.to, granularity).map((key) => flowTotals(byKey.get(key)));
+    return periodKeys(comparison.from, comparison.to, granularity).map((key) => byKey.get(key));
   }, [comparison?.from, comparison?.to, compareQuery.data, granularity]);
+  const compareTotals = useMemo(() => compareRows?.map(flowTotals) ?? null, [compareRows]);
 
   const chartData: RevenuePeriod[] = useMemo(() => {
     const byKey = new Map((query.data ?? []).map((r) => [r.date, r]));
     return periodKeys(from, to, granularity).map((key, index) => {
       const row = byKey.get(key);
-      const batteryExportedKwh = row?.batteryDischargeExportedKwh ?? 0;
       const before = compareTotals?.[index];
+      const prevRow = compareRows?.[index];
+      const prevFlows = compareRows && index < compareRows.length ? revenueFlows(prevRow) : null;
 
       // Both units are always computed, segment for segment, so the kWh view is
       // the energy behind each money figure rather than a different breakdown.
-      const chf: RevenueFlows = {
-        consumption: row?.directConsumptionRevenueChf ?? 0,
-        // Gross discharge value, *not* `batteryRevenueChf`: that one already
-        // nets off the charging opportunity cost, and the no-battery bar
-        // re-adds that same charged energy as export. Keeping the segment
-        // gross means the gap between the two bars is the battery's net
-        // contribution exactly once — and equals the Battery revenue card.
-        direct: row?.directExportRevenueChf ?? 0,
-        // Split by where it went: the house, at the purchase price it
-        // spared, and the grid, at the feed-in rate it fetched. Together
-        // still the gross discharge value.
-        battery: row?.batteryDischargeConsumedValueChf ?? 0,
-        batteryExport: row?.batteryDischargeExportedValueChf ?? 0,
-        // Everything the vZEV took: the participants' purchases, and what the
-        // producers drew back from their own feed-in — worth the purchase
-        // price less the vZEV rate their bill charges for it, nothing while
-        // there is no vZEV rate.
-        neighbor: (row?.neighborSellRevenueChf ?? 0) + (row?.ownVzevRevenueChf ?? 0),
-        rcp: row?.rcpFixedAdvantageChf ?? 0,
-      };
-      const kwh: RevenueFlows = {
-        consumption: row?.directUseKwh ?? 0,
-        direct: (row?.exportedKwh ?? 0) - batteryExportedKwh,
-        battery: row?.batteryDischargeConsumedKwh ?? 0,
-        batteryExport: batteryExportedKwh,
-        neighbor: (row?.neighborConsumptionKwh ?? 0) + (row?.ownVzevKwh ?? 0),
-        rcp: 0,
-      };
+      const { chf, kwh } = revenueFlows(row);
+      const batteryExportedKwh = kwh.batteryExport;
       const bars = barUnit(unit) === "chf" ? chf : kwh;
 
       return {
@@ -879,6 +927,8 @@ function RevenueBreakdownChart({
               : null,
         compareChf: before?.chf ?? null,
         compareKwh: before?.kwh ?? null,
+        prev: prevFlows ? (barUnit(unit) === "chf" ? prevFlows.chf : prevFlows.kwh) : null,
+        prevKwh: prevFlows ? prevFlows.kwh : null,
         consumptionChf: chf.consumption,
         directChf: chf.direct,
         batteryChf: chf.battery,
@@ -903,7 +953,7 @@ function RevenueBreakdownChart({
         neighborForgoneChf: -(row?.neighborExportForgoneChf ?? 0),
       };
     });
-  }, [query.data, from, to, granularity, unit, compareTotals]);
+  }, [query.data, from, to, granularity, unit, compareTotals, compareRows]);
 
   const total = chartData.reduce(
     (sum, d) => sum + d.consumption + d.direct + d.battery + d.batteryExport + d.neighbor + d.rcp,
@@ -980,6 +1030,7 @@ function RevenueBreakdownChart({
       ...chartData.map((d) =>
         Math.max(
           unit === "both" ? d.consumptionKwh + d.directKwh + d.batteryKwh + d.batteryExportKwh + d.neighborKwh : 0,
+          unit === "both" && d.prevKwh ? ENERGY_FLOWS.reduce((sum, f) => sum + Math.max(d.prevKwh![f], 0), 0) : 0,
           showProduction ? d.producedKwh : 0,
         ),
       ),
@@ -1187,7 +1238,7 @@ function RevenueBreakdownChart({
                 />
               }
             />
-            <Legend content={<RevenueLegend />} />
+            <Legend content={<RevenueLegend comparisonLabel={comparison?.label} />} />
             {barUnit(unit) === "chf" && (
               // The foot of the money stack: what the household keeps before
               // any kWh moves at all. No energy behind it, so it is absent
@@ -1265,19 +1316,27 @@ function RevenueBreakdownChart({
               maxBarSize={barSize}
               radius={[4, 4, 0, 0]}
             />
-            {/* The comparison period: its total beside each period's stack,
-                filled grey as IBCS draws a previous period — a reference to
-                read the stack against, wearing no flow's colour. */}
-            {comparison && (
-              <Bar
-                yAxisId="bars"
-                dataKey="compareTotal"
-                name={comparison.label}
-                fill={PALETTE.previous}
-                maxBarSize={barSize}
-                radius={[4, 4, 0, 0]}
-              />
-            )}
+            {/* The comparison period beside each period's stack, split the same
+                ways: the flows' own colours, paler, outlined in the grey IBCS
+                gives a previous period — a reference that can still be read
+                flow by flow. Kept out of the legend but for one entry. */}
+            {comparison &&
+              (barUnit(unit) === "chf" ? STACK_FLOWS : ENERGY_FLOWS).map((flow, i, all) => (
+                <Bar
+                  key={`prev-${flow}`}
+                  yAxisId="bars"
+                  dataKey={`prev.${flow}`}
+                  name={`${comparison.label} · ${names[flow]}`}
+                  stackId="previous"
+                  fill={flowFill(flow)}
+                  fillOpacity={PREV_FILL_OPACITY}
+                  stroke={PALETTE.previous}
+                  strokeWidth={1}
+                  maxBarSize={barSize}
+                  legendType="none"
+                  radius={i === all.length - 1 ? [4, 4, 0, 0] : undefined}
+                />
+              ))}
             {barUnit(unit) === "chf" && showForgone && (
               <Bar
                 yAxisId="bars"
@@ -1334,6 +1393,26 @@ function RevenueBreakdownChart({
                   stackId="energy"
                   fill={`url(#kwhHatch-${flow})`}
                   stroke={REVENUE_COLORS[flow]}
+                  strokeWidth={1}
+                  maxBarSize={barSize}
+                  legendType="none"
+                  radius={i === all.length - 1 ? [4, 4, 0, 0] : undefined}
+                />
+              ))}
+            {unit === "both" &&
+              comparison &&
+              // The comparison's energy beside this period's, as its money
+              // stands beside the money bar.
+              ENERGY_FLOWS.map((flow, i, all) => (
+                <Bar
+                  key={`prevKwh-${flow}`}
+                  yAxisId="kwh"
+                  dataKey={`prevKwh.${flow}`}
+                  name={`${comparison.label} · ${names[flow]} (kWh)`}
+                  stackId="previousEnergy"
+                  fill={`url(#kwhHatch-${flow})`}
+                  fillOpacity={PREV_FILL_OPACITY}
+                  stroke={PALETTE.previous}
                   strokeWidth={1}
                   maxBarSize={barSize}
                   legendType="none"
