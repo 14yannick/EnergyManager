@@ -1,7 +1,7 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import { effectiveSensorProfile, isVzevMember, type VzevLiveView } from "@energy-manager/shared";
 import { db } from "../../db/client.js";
-import { intervalMetrics, parties } from "../../db/schema/index.js";
+import { intervalMetrics, parties, tariffPeriods } from "../../db/schema/index.js";
 import { toNumber } from "../../lib/numeric.js";
 import { activeSensors } from "../partySensors/service.js";
 import { loadVzevSettlement } from "../vzev/settlement.js";
@@ -160,7 +160,7 @@ async function readToday(
   const fromBound = sql`(${day}::date at time zone ${zone})`;
   const toBoundExclusive = sql`((${day}::date + interval '1 day') at time zone ${zone})`;
   const viewerProduces = viewerId != null && producers.has(viewerId);
-  const [made, settlement, house, plantOwnUse] = await Promise.all([
+  const [made, settlement, house, plantOwnUse, vzevRates] = await Promise.all([
     db
       .select({
         productionKwh: sql<string>`coalesce(sum(${intervalMetrics.valueKwh}) filter (where ${intervalMetrics.metricKind} = 'production'), 0)`,
@@ -200,7 +200,22 @@ async function readToday(
           )
       : Promise.resolve([]),
     viewerProduces ? plantOwnUseKwh(siteId, day) : Promise.resolve(null),
+    // Whether the vZEV exists yet: it does once its rate is in force.
+    db
+      .select({ id: tariffPeriods.id })
+      .from(tariffPeriods)
+      .where(
+        and(
+          eq(tariffPeriods.siteId, siteId),
+          eq(tariffPeriods.kind, "neighbor_sell"),
+          lte(tariffPeriods.startTs, now),
+          gt(tariffPeriods.endTs, now),
+        ),
+      ),
   ]);
+  // Before then nothing is shared: everybody's draw came off the grid, and
+  // every kWh fed in went on to it — as the revenue and the bills count it.
+  const vzevExists = vzevRates.length > 0;
 
   // What the plants made is their AC production plus what went into their
   // batteries, which production alone never counted — the same "made" the
@@ -213,15 +228,15 @@ async function readToday(
   let surplusKwh = 0;
   for (const interval of settlement) {
     feedInKwh += interval.exportKwh;
-    surplusKwh += interval.gridKwh;
+    surplusKwh += vzevExists ? interval.gridKwh : interval.exportKwh;
     for (const share of interval.shares) {
       // A producer whose meter both fed in and drew within one quarter-hour
       // keeps the share of that feed-in the vZEV's rule gives them: the
       // grid provider most likely counts it as vZEV consumption too.
       if (!members.has(share.partyId)) continue;
       const sum = covered.get(share.partyId) ?? { local: 0, grid: 0 };
-      sum.local += share.local;
-      sum.grid += share.grid;
+      sum.local += vzevExists ? share.local : 0;
+      sum.grid += vzevExists ? share.grid : share.local + share.grid;
       covered.set(share.partyId, sum);
     }
   }

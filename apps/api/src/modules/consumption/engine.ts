@@ -107,13 +107,25 @@ export function priceConsumption(
   const byKey = new Map<string, PartyConsumptionPeriod>();
   const totals = emptyTotals();
   const warnings = new Set<PartyConsumptionWarning>();
+  // A missing vZEV rate is only worth a warning beside days that have one: a
+  // range entirely before the vZEV is simply pre-vZEV, not a gap.
+  let sawRate = false;
+  let drewWithoutRate = false;
 
   for (const unit of units) {
     const positions = ctx.positionsOn(unit.day);
     const localRateChf = ctx.localRateOn(unit.day);
     if (positions.length === 0) warnings.add("no_positions");
-    if (localRateChf == null && unit.localKwh > 0) warnings.add("no_local_rate");
+    if (localRateChf != null) sawRate = true;
+    else if (unit.localKwh > 0) drewWithoutRate = true;
 
+    // A vZEV exists for this party on this day only with a vZEV rate in
+    // force and the party in it. Otherwise there is nothing to share: every
+    // kWh they drew was bought from the grid, and is priced as such.
+    const member = unit.member ?? true;
+    const inVzev = member && localRateChf != null;
+    const localKwh = inVzev ? unit.localKwh : 0;
+    const gridKwh = inVzev ? unit.gridKwh : unit.gridKwh + unit.localKwh;
     const costs = consumptionCosts({
       from: unit.day,
       to: unit.day,
@@ -121,76 +133,37 @@ export function priceConsumption(
       participantCount: ctx.participantCountOn(unit.day),
       positions,
       localRateChf,
-      usage: {
-        partyId: null,
-        partyReference: null,
-        partyName: "",
-        gridKwh: unit.gridKwh,
-        localKwh: unit.localKwh,
-      },
+      usage: { partyId: null, partyReference: null, partyName: "", gridKwh, localKwh },
     });
-    const member = unit.member ?? true;
-    // Without a vZEV rate — no vZEV yet, or not yet in it — vZEV energy costs
-    // what the grid would have charged for it: the grid's all-in price per
-    // kWh (energy, network, levies), from the same positions the direct
-    // supply is priced on. Shown beside the vZEV kWh rather than as nothing,
-    // and, for a member, billed as grid kWh rather than left off the bill.
-    const totalKwh = unit.localKwh + unit.gridKwh;
-    const gridPerKwh = totalKwh > 0 ? (costs.directChf - costs.directFixedChf) / totalKwh : 0;
-    const localAtGridChf = unit.localKwh * gridPerKwh;
-    const priced =
-      member && localRateChf != null
-        ? {
-            localKwh: unit.localKwh,
-            gridKwh: unit.gridKwh,
-            rcpCostChf: costs.rcpChf,
-            localEnergyChf: costs.localEnergyChf,
-            rcpFixedChf: costs.rcpFixedChf,
-            directCostChf: costs.directChf,
-            directFixedChf: costs.directFixedChf,
-            savedChf: costs.directChf - costs.rcpChf,
-          }
-        : member
-          ? (() => {
-              // The member's bill as if those kWh had come off the grid: the
-              // vZEV's lines with the vZEV kWh moved to the grid's, so any
-              // per-kWh charge already on them is not counted twice.
-              const asGrid = consumptionCosts({
-                from: unit.day,
-                to: unit.day,
-                days: unit.days,
-                participantCount: ctx.participantCountOn(unit.day),
-                positions,
-                localRateChf: null,
-                usage: { partyId: null, partyReference: null, partyName: "", gridKwh: totalKwh, localKwh: 0 },
-              });
-              return {
-                localKwh: unit.localKwh,
-                gridKwh: unit.gridKwh,
-                rcpCostChf: asGrid.rcpChf,
-                localEnergyChf: localAtGridChf,
-                rcpFixedChf: asGrid.rcpFixedChf,
-                directCostChf: costs.directChf,
-                directFixedChf: costs.directFixedChf,
-                savedChf: costs.directChf - asGrid.rcpChf,
-              };
-            })()
-          : {
-              localKwh: unit.localKwh,
-              gridKwh: unit.gridKwh,
-              rcpCostChf: costs.directChf,
-              localEnergyChf: localAtGridChf,
-              rcpFixedChf: costs.directFixedChf,
-              directCostChf: costs.directChf,
-              directFixedChf: costs.directFixedChf,
-              savedChf: 0,
-            };
+    const priced = inVzev
+      ? {
+          localKwh,
+          gridKwh,
+          rcpCostChf: costs.rcpChf,
+          localEnergyChf: costs.localEnergyChf,
+          rcpFixedChf: costs.rcpFixedChf,
+          directCostChf: costs.directChf,
+          directFixedChf: costs.directFixedChf,
+          savedChf: costs.directChf - costs.rcpChf,
+        }
+      : {
+          localKwh,
+          gridKwh,
+          rcpCostChf: costs.directChf,
+          localEnergyChf: 0,
+          rcpFixedChf: costs.directFixedChf,
+          directCostChf: costs.directChf,
+          directFixedChf: costs.directFixedChf,
+          savedChf: 0,
+        };
 
     const period = byKey.get(unit.key) ?? { date: unit.key, ...emptyTotals() };
     addInto(period, priced);
     byKey.set(unit.key, period);
     addInto(totals, priced);
   }
+
+  if (sawRate && drewWithoutRate) warnings.add("no_local_rate");
 
   return {
     totals,

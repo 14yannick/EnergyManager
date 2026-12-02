@@ -790,5 +790,5 @@ export const de: Record<keyof typeof en, string> = {
   "party.paid": "Im vZEV bezahlt",
   "party.saved": "Ersparnis",
   "party.warn.noPositions": "Für einen Teil dieses Zeitraums sind keine Tarifpositionen des Netzbetreibers erfasst; die Kosten sind daher unvollständig.",
-  "party.warn.noLocalRate": "Für einen Teil dieses Zeitraums gilt kein Teilnehmertarif; die lokale Energie ist dort daher nicht bewertet.",
+  "party.warn.noLocalRate": "Für einen Teil dieses Zeitraums gilt kein vZEV-Tarif; dort zählt alles Bezogene als vom Netz gekauft.",
 };

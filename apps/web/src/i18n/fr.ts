@@ -779,5 +779,5 @@ export const fr: Record<keyof typeof en, string> = {
   "party.paid": "Payé via le RCPv",
   "party.saved": "Économie",
   "party.warn.noPositions": "Aucune position tarifaire du réseau n'est définie pour une partie de cette période ; ses coûts sont donc incomplets.",
-  "party.warn.noLocalRate": "Aucun tarif participant ne couvre une partie de cette période ; l'énergie locale n'y est donc pas valorisée.",
+  "party.warn.noLocalRate": "Aucun tarif RCPv ne couvre une partie de cette période ; tout ce qui y a été consommé compte comme acheté au réseau.",
 };

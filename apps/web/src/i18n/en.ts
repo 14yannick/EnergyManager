@@ -771,7 +771,7 @@ export const en = {
   "party.paid": "Paid through the vZEV",
   "party.saved": "Saved",
   "party.warn.noPositions": "No grid-tariff positions are set for part of this range, so its costs are incomplete.",
-  "party.warn.noLocalRate": "No neighbour-sale tariff covers part of this range, so local energy there is not priced.",
+  "party.warn.noLocalRate": "No vZEV rate covers part of this range; there, everything drawn counts as bought from the grid.",
 } as const;
 
 export type MessageKey = keyof typeof en;

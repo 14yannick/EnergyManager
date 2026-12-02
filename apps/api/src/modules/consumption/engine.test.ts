@@ -152,11 +152,15 @@ describe("priceConsumption", () => {
     expect(priceConsumption(units, ctx({ localRateOn })).totals.localEnergyChf).toBeCloseTo(expected, 9);
   });
 
-  it("warns about a missing local rate only when there was local energy to price", () => {
+  it("warns about a missing local rate only for a gap beside rated days, with local energy in it", () => {
+    // A rate from the 4th on: the 1st to 3rd are a gap within the range.
+    const gap = ctx({ localRateOn: (day) => (day >= "2026-01-04" ? 0.15 : null) });
     const noRate = ctx({ localRateOn: () => null });
     const gridOnly = dailyUnits("2026-01-01", "2026-01-07").map((u) => ({ ...u, localKwh: 0 }));
-    expect(priceConsumption(gridOnly, noRate).warnings).toEqual([]);
-    expect(priceConsumption(dailyUnits("2026-01-01", "2026-01-07"), noRate).warnings).toEqual(["no_local_rate"]);
+    expect(priceConsumption(gridOnly, gap).warnings).toEqual([]);
+    expect(priceConsumption(dailyUnits("2026-01-01", "2026-01-07"), gap).warnings).toEqual(["no_local_rate"]);
+    // Entirely before the vZEV: nothing to warn about.
+    expect(priceConsumption(dailyUnits("2026-01-01", "2026-01-07"), noRate).warnings).toEqual([]);
     expect(priceConsumption(gridOnly, ctx({ positionsOn: () => [] })).warnings).toEqual(["no_positions"]);
   });
 });
@@ -192,31 +196,29 @@ describe("fixed charges", () => {
 });
 
 describe("a day outside the party's membership", () => {
-  it("costs what direct supply costs and saves nothing", () => {
+  it("counts everything drawn as bought from the grid, at what direct supply costs", () => {
     const units = dailyUnits("2026-12-01", "2026-12-31").map((u) => ({ ...u, member: false }));
     const { totals } = priceConsumption(units, ctx());
+    expect(totals.localKwh).toBe(0);
+    expect(totals.gridKwh).toBe(sumOf(units, "localKwh") + sumOf(units, "gridKwh"));
+    expect(totals.localEnergyChf).toBe(0);
     expect(totals.rcpCostChf).toBeCloseTo(totals.directCostChf, 9);
     expect(totals.savedChf).toBeCloseTo(0, 9);
     expect(totals.directCostChf).toBeGreaterThan(0);
-    // Its vZEV kWh cost what the grid charges per kWh, shown as such.
-    const gridPerKwh = (totals.directCostChf - totals.directFixedChf) / (totals.localKwh + totals.gridKwh);
-    expect(totals.localEnergyChf).toBeCloseTo(totals.localKwh * gridPerKwh, 9);
-    expect(totals.localEnergyChf).toBeGreaterThan(0);
   });
 });
 
-describe("vZEV energy with no vZEV rate", () => {
-  it("bills a member as if those kWh came off the grid, and shows them at the grid's price", () => {
+describe("a day with no vZEV rate", () => {
+  it("has no vZEV yet: everything drawn was bought from the grid", () => {
     const units = dailyUnits("2026-01-01", "2026-01-31");
     const noRate = priceConsumption(units, ctx({ localRateOn: () => null })).totals;
-    // The same bill as if those kWh had all come off the grid.
     const allGrid = priceConsumption(
       units.map((u) => ({ ...u, localKwh: 0, gridKwh: u.gridKwh + u.localKwh })),
       ctx({ localRateOn: () => null }),
     ).totals;
-    const gridPerKwh = (noRate.directCostChf - noRate.directFixedChf) / (noRate.localKwh + noRate.gridKwh);
-    expect(noRate.localEnergyChf).toBeCloseTo(noRate.localKwh * gridPerKwh, 9);
+    expect(noRate.localKwh).toBe(0);
+    expect(noRate.gridKwh).toBe(sumOf(units, "localKwh") + sumOf(units, "gridKwh"));
     expect(noRate.rcpCostChf).toBeCloseTo(allGrid.rcpCostChf, 9);
-    expect(noRate.savedChf).toBeCloseTo(noRate.directCostChf - noRate.rcpCostChf, 9);
+    expect(noRate.savedChf).toBeCloseTo(0, 9);
   });
 });
