@@ -252,6 +252,13 @@ export interface VzevLiveView {
    */
   viewer: { partyId: string; name: string; isProducer: boolean; consumes: boolean } | null;
   power: VzevPowerReading;
+  /**
+   * The viewer's own draw at their meter today, as Home Assistant's 5-minute
+   * means of their import sensor since local midnight, closed by the live
+   * reading — their consumption curve for the day's chart. Empty without a
+   * viewer, an import sensor, or its short-term statistics.
+   */
+  ownPower?: Array<{ ts: string; w: number }>;
   /** kWh since local midnight, from the readings — which trail the sensors by a sync. */
   today: {
     /** Everything the plants made, what went into their batteries included. */

@@ -130,7 +130,12 @@ export function LiveSection({
   const live = query.data;
   // The viewed member's own draw, from the same request the vZEV's picture
   // makes — whichever picture is shown.
-  const own = ownDrawOf(useVzevLive(siteId, partyId).data);
+  const vzevLive = useVzevLive(siteId, partyId).data;
+  const own = ownDrawOf(vzevLive);
+  // The member's own consumption curve, for their day's chart: their page
+  // only — the producer sees their house's whole consumption instead.
+  const ownPower = !showFeedInRate ? vzevLive?.ownPower : undefined;
+  const ownLabel = partyId && vzevLive?.viewer ? vzevLive.viewer.name : t("party.live.yourConsumption");
 
   // Today in money. "Today" is the site's day, as the curve below has it;
   // before the curve has loaded, the same day read in the site's zone.
@@ -234,6 +239,8 @@ export function LiveSection({
             ratePoints={showFeedInRate ? dayRateQuery.data : undefined}
             tomorrowRatePoints={showFeedInRate ? tomorrowRateQuery.data : undefined}
             showLoad={showFeedInRate}
+            ownPower={ownPower}
+            ownLabel={ownLabel}
             showTomorrow={showTomorrow}
             dayView={dayView}
             onDayViewChange={setDayView}
@@ -264,11 +271,11 @@ const REMAINING_FILL = PALETTE.forecastFill;
 // The house's consumption: in ink, solid, so it reads apart from the dashed
 // forecast in the neutral beside it, and wears no flow's colour of its own.
 const LOAD_COLOR = PALETTE.ink;
-// The vZEV's members' draw in the vZEV's own violet, and what the feed-in
-// covered of it in the local green the whole app gives energy that stayed in
-// the vZEV (src/lib/palette.ts).
+// The vZEV's consumption in the vZEV's own violet (src/lib/palette.ts).
 const DRAW_COLOR = PALETTE.vzev;
-const COVERED_COLOR = PALETTE.local;
+// A member's own consumption: in ink, solid, as the producer's house line is
+// on theirs — the same reading, "what my home uses", on each one's own page.
+const OWN_COLOR = PALETTE.ink;
 
 /** Where the chosen series are remembered — per browser, a convenience only. */
 const HIDDEN_SERIES_KEY = "energy-manager.dayChart.hidden";
@@ -519,6 +526,8 @@ function DayCurveChart({
   ratePoints,
   tomorrowRatePoints,
   showLoad = false,
+  ownPower,
+  ownLabel,
   showTomorrow,
   dayView,
   onDayViewChange,
@@ -530,6 +539,9 @@ function DayCurveChart({
   tomorrowRatePoints?: FeedInRatePoint[];
   /** Whether the producers' house consumption may be drawn — the producer's own figure. */
   showLoad?: boolean;
+  /** A member's own draw at their meter today, for their own page. */
+  ownPower?: Array<{ ts: string; w: number }>;
+  ownLabel?: string;
   tomorrow: TomorrowForecast | null;
   /** Undefined for a participant: see LiveSection's `showFeedInRate`. */
   feedInRateByHour?: Map<number, number>;
@@ -544,9 +556,9 @@ function DayCurveChart({
   // "tomorrow" while `showTomorrow` holds, so this never fights the user,
   // only a state that outlived the data behind it.
   const view = showTomorrow ? dayView : "today";
-  // What stayed with the plant is the owner's direct use; a participant sees
-  // it named as the producer's.
-  const keptLabel = t(showLoad ? "party.live.keptAtHome" : "party.live.keptAtHomeOther");
+  // What stayed with the plant is the owner's direct use — the producer's
+  // own business, so a participant's view leaves it out altogether.
+  const keptLabel = t("party.live.keptAtHome");
   // The finer picture whenever Home Assistant has it: today's needs the live
   // sensors' readings, and the hours stay as its fallback without them.
   // Tomorrow's needs none — a forecast and the rate, both already known.
@@ -654,6 +666,8 @@ function DayCurveChart({
               power={today.power}
               ratePoints={ratePoints}
               showLoad={showLoad}
+              ownPower={ownPower}
+              ownLabel={ownLabel}
             />
           )
         ) : (
@@ -704,9 +718,11 @@ function DayCurveChart({
                           <p className="pl-2 text-slate-500">
                             {t("party.live.leftHouse")}: {p.exported == null ? "—" : `${formatKwh(p.exported, 2)} kWh`}
                           </p>
-                          <p className="pl-2 text-slate-500">
-                            {keptLabel}: {p.kept == null ? "—" : `${formatKwh(p.kept, 2)} kWh`}
-                          </p>
+                          {showLoad && (
+                            <p className="pl-2 text-slate-500">
+                              {keptLabel}: {p.kept == null ? "—" : `${formatKwh(p.kept, 2)} kWh`}
+                            </p>
+                          )}
                         </>
                       )}
                       <p className="mt-1 text-slate-600">
@@ -757,17 +773,21 @@ function DayCurveChart({
                     stackId="made"
                     fill={EXPORTED_COLOR}
                     maxBarSize={28}
+                    // The bar's top when the own-use segment is left out.
+                    radius={showLoad ? undefined : [3, 3, 0, 0]}
                     isAnimationActive={false}
                   />
-                  <Bar
-                    dataKey="kept"
-                    name={keptLabel}
-                    stackId="made"
-                    fill={KEPT_COLOR}
-                    maxBarSize={28}
-                    radius={[3, 3, 0, 0]}
-                    isAnimationActive={false}
-                  />
+                  {showLoad && (
+                    <Bar
+                      dataKey="kept"
+                      name={keptLabel}
+                      stackId="made"
+                      fill={KEPT_COLOR}
+                      maxBarSize={28}
+                      radius={[3, 3, 0, 0]}
+                      isAnimationActive={false}
+                    />
+                  )}
                 </>
               )}
               <Line
@@ -869,10 +889,10 @@ interface PowerRow {
   kept: number | null;
   /** kW: what the producers' houses consume. */
   load: number | null;
-  /** kW: what the vZEV's members draw at their meters, summed. */
+  /** kW: the vZEV's consumption — the members' draw, at most the export. */
   draw: number | null;
-  /** kW: of that, what the feed-in covered. */
-  covered: number | null;
+  /** kW: the viewing member's own draw at their meter. */
+  own: number | null;
   /** True for a reading's own row; pv/exp elsewhere are interpolated, so the stack has no holes. */
   sampled: boolean;
   /** kW: the hour's forecast as its mean power, at the hour's middle only. */
@@ -900,6 +920,8 @@ function PowerDayChart({
   power,
   ratePoints,
   showLoad = false,
+  ownPower,
+  ownLabel,
 }: {
   /** YYYY-MM-DD, the site's local day drawn. */
   day: string;
@@ -913,6 +935,10 @@ function PowerDayChart({
    * own figure, so not for a participant — the same rule as the feed-in rate.
    */
   showLoad?: boolean;
+  /** The viewing member's own draw at their meter, in watts — their page only. */
+  ownPower?: Array<{ ts: string; w: number }>;
+  /** What to call it: "your consumption", or the member's name to an admin. */
+  ownLabel?: string;
 }) {
   const t = useT();
   const gradientId = useId().replace(/:/g, "");
@@ -921,10 +947,10 @@ function PowerDayChart({
   // The members' draw is a sum over all of them, never one household's: any
   // viewer may see it, as the vZEV picture's "others" ring.
   const hasDraw = power.some((s) => s.vzevDrawW != null);
-  const hasCovered = power.some((s) => (s.vzevCoveredW ?? 0) > 0);
-  const drawShown = hasDraw && !hidden.has("draw");
-  // The owner's direct use; the producer's own use, to a participant.
-  const keptLabel = t(showLoad ? "party.live.keptAtHome" : "party.live.keptAtHomeOther");
+  const hasOwn = (ownPower?.length ?? 0) > 0;
+  const ownShown = hasOwn && !hidden.has("own");
+  // The owner's direct use — left out of a participant's view altogether.
+  const keptLabel = t("party.live.keptAtHome");
 
   const model = useMemo(() => {
     const forecastByHour = new Map(forecast.map((h) => [h.hour, h.kwh]));
@@ -934,7 +960,6 @@ function PowerDayChart({
       exp: s.exportW == null ? null : s.exportW / 1000,
       load: s.loadW == null ? null : s.loadW / 1000,
       draw: s.vzevDrawW == null ? null : s.vzevDrawW / 1000,
-      covered: s.vzevCoveredW == null ? null : s.vzevCoveredW / 1000,
     }));
     // The window: from the first instant with anything in it — sun, or a
     // forecast hour — to the last, on whole hours, so a night of zeros does
@@ -947,7 +972,9 @@ function PowerDayChart({
     const hourMs = 60 * 60 * 1000;
     // The house consumes around the clock: with its curve drawn, the window
     // is the whole day, as Home Assistant's own chart shows it.
-    const wholeDay = loadShown || drawShown;
+    // Only what is exported can be drawn from the vZEV, so its curve stays
+    // within the sunlit hours and needs no wider window.
+    const wholeDay = loadShown || ownShown;
     const start = wholeDay ? zurichInstant(day, 0) : Math.floor(Math.min(...starts) / hourMs) * hourMs;
     const end = wholeDay ? zurichInstant(day, 24) : Math.ceil(Math.max(...ends) / hourMs) * hourMs;
 
@@ -962,7 +989,7 @@ function PowerDayChart({
           kept: null,
           load: null,
           draw: null,
-          covered: null,
+          own: null,
           sampled: false,
           forecast: null,
           remaining: null,
@@ -979,8 +1006,13 @@ function PowerDayChart({
       r.exp = s.exp;
       r.load = s.load;
       r.draw = s.draw;
-      r.covered = s.covered;
       r.sampled = true;
+    }
+    // The member's own draw: a line of its own, at its own instants.
+    for (const o of ownPower ?? []) {
+      const at = Date.parse(o.ts);
+      if (at < start || at > end) continue;
+      row(at).own = o.w / 1000;
     }
     // What is still to come starts at the last reading — "now" — not at the
     // next hour's middle: the forecast's straight line between the two
@@ -1026,7 +1058,6 @@ function PowerDayChart({
         r.exp = lerp(a.exp, b.exp);
         r.load = lerp(a.load, b.load);
         r.draw = lerp(a.draw, b.draw);
-        r.covered = lerp(a.covered, b.covered);
       }
       r.kept = r.pv == null ? null : Math.max(r.pv - (r.exp ?? 0), 0);
     }
@@ -1046,7 +1077,7 @@ function PowerDayChart({
       lastT: samples.length > 0 ? samples[samples.length - 1]!.t : null,
       hasSamples: samples.length > 0,
     };
-  }, [day, forecast, power, ratePoints, loadShown, drawShown]);
+  }, [day, forecast, power, ratePoints, loadShown, ownPower, ownShown]);
 
   if (!model) return null;
   const { rows, start, end, ticks, forecastByHour, rates, purchase, lastT, hasSamples } = model;
@@ -1140,25 +1171,28 @@ function PowerDayChart({
                     <p className="pl-2 text-slate-500">
                       {t("party.live.leftHouse")}: {sample?.exp == null ? "—" : `${formatNumber(sample.exp, 2)} kW`}
                     </p>
-                    <p className="pl-2 text-slate-500">
-                      {keptLabel}: {sample?.kept == null ? "—" : `${formatNumber(sample.kept, 2)} kW`}
-                    </p>
+                    {showLoad && (
+                      <p className="pl-2 text-slate-500">
+                        {keptLabel}: {sample?.kept == null ? "—" : `${formatNumber(sample.kept, 2)} kW`}
+                      </p>
+                    )}
                     {showLoad && sample?.load != null && (
                       <p className="mt-1 text-slate-600">
                         {t("party.live.consumption")}:{" "}
                         <span className="font-semibold text-slate-900">{formatNumber(sample.load, 2)} kW</span>
                       </p>
                     )}
+                    {hasOwn && (sample?.own ?? r.own) != null && (
+                      <p className="mt-1 text-slate-600">
+                        {ownLabel}:{" "}
+                        <span className="font-semibold text-slate-900">{formatNumber((sample?.own ?? r.own)!, 2)} kW</span>
+                      </p>
+                    )}
                     {sample?.draw != null && (
-                      <>
-                        <p className="mt-1 text-slate-600">
-                          {t("party.live.vzevDraw")}:{" "}
-                          <span className="font-semibold text-slate-900">{formatNumber(sample.draw, 2)} kW</span>
-                        </p>
-                        <p className="pl-2 text-slate-500">
-                          {t("party.live.vzevCovered")}: {formatNumber(sample.covered ?? 0, 2)} kW
-                        </p>
-                      </>
+                      <p className="mt-1 text-slate-600">
+                        {t("party.live.vzevDraw")}:{" "}
+                        <span className="font-semibold text-slate-900">{formatNumber(sample.draw, 2)} kW</span>
+                      </p>
                     )}
                   </>
                 )}
@@ -1198,19 +1232,21 @@ function PowerDayChart({
             values, so each can be read off the axis directly. */}
         {hasSamples && (
           <>
-            <Area
-              type="linear"
-              dataKey="kept"
-              name={keptLabel}
-              hide={hidden.has("kept")}
-              stroke="none"
-              fill={KEPT_COLOR}
-              fillOpacity={0.3}
-              legendType="rect"
-              dot={false}
-              activeDot={false}
-              isAnimationActive={false}
-            />
+            {showLoad && (
+              <Area
+                type="linear"
+                dataKey="kept"
+                name={keptLabel}
+                hide={hidden.has("kept")}
+                stroke="none"
+                fill={KEPT_COLOR}
+                fillOpacity={0.3}
+                legendType="rect"
+                dot={false}
+                activeDot={false}
+                isAnimationActive={false}
+              />
+            )}
             <Line
               type="linear"
               dataKey="exp"
@@ -1251,20 +1287,17 @@ function PowerDayChart({
                 connectNulls
               />
             )}
-            {/* The vZEV's side: everything its members draw, and the part of
-                it the feed-in covered — the vZEV's own energy, in its green.
-                The covered area only once there is any: before the vZEV
-                exists, nothing is shared. */}
-            {hasCovered && (
-              <Area
+            {/* The vZEV's consumption: what its members draw, at most what is
+                exported at the same moment — the part of their draw that can
+                come from the vZEV. Summed, never one household's. */}
+            {hasOwn && (
+              <Line
                 type="linear"
-                dataKey="covered"
-                name={t("party.live.vzevCovered")}
-                hide={hidden.has("covered")}
-                stroke="none"
-                fill={COVERED_COLOR}
-                fillOpacity={0.3}
-                legendType="rect"
+                dataKey="own"
+                name={ownLabel}
+                hide={hidden.has("own")}
+                stroke={OWN_COLOR}
+                strokeWidth={1.5}
                 dot={false}
                 activeDot={false}
                 isAnimationActive={false}

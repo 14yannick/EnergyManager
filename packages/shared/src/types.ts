@@ -839,16 +839,12 @@ export interface PowerSample {
   /** What the producers' houses consume; null when no load sensor reported. */
   loadW: number | null;
   /**
-   * What the vZEV's members draw at their meters, summed over all of them —
-   * never one household's figure. Null when no member's sensor reported.
+   * The vZEV's consumption: what its members draw at their meters, summed
+   * over all of them — never one household's figure — and at most what the
+   * producers export at the same moment, since only that much can come from
+   * the vZEV. Null when no member's sensor reported.
    */
   vzevDrawW: number | null;
-  /**
-   * Of that, what the feed-in covered: the smaller of the two, as the vZEV
-   * shares it. Zero before the vZEV exists (no vZEV rate in force yet);
-   * null with `vzevDrawW`.
-   */
-  vzevCoveredW: number | null;
 }
 
 export interface CfAccessStatus {

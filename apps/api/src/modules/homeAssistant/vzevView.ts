@@ -6,7 +6,8 @@ import { toNumber } from "../../lib/numeric.js";
 import { activeSensors } from "../partySensors/service.js";
 import { loadVzevSettlement } from "../vzev/settlement.js";
 import { getDailySavings } from "../savings/service.js";
-import { fetchHaNumericStates } from "./haClient.js";
+import { fetchHaNumericStates, fetchStatisticMeans } from "./haClient.js";
+import { localHourMinute } from "./skyReference.js";
 import { SITE_TZ, localDayHour } from "./forecastCurve.js";
 
 /**
@@ -42,10 +43,15 @@ export async function getVzevLiveView(
   const viewerConsumes = viewerRow != null && consumers.some((p) => p.id === viewerRow.id);
   const otherIds = new Set(consumers.filter((p) => p.id !== viewerRow?.id).map((p) => p.id));
 
-  const [power, today] = await Promise.all([
-    readPower(siteId, producers, viewerConsumes ? viewerRow!.id : null, otherIds),
-    readToday(siteId, now, viewerConsumes ? viewerRow!.id : null, otherIds, producers),
+  const viewerId = viewerConsumes ? viewerRow!.id : null;
+  const [power, today, ownCurve] = await Promise.all([
+    readPower(siteId, producers, viewerId, otherIds),
+    readToday(siteId, now, viewerId, otherIds, producers),
+    viewerId ? readOwnCurve(siteId, viewerId, now) : Promise.resolve([]),
   ]);
+  // Closed by this instant's reading, so the curve reaches "now".
+  const ownPower =
+    ownCurve.length > 0 && power.ownW != null ? [...ownCurve, { ts: now.toISOString(), w: Math.round(power.ownW) }] : ownCurve;
 
   return {
     at: now.toISOString(),
@@ -54,8 +60,55 @@ export async function getVzevLiveView(
       ? { partyId: viewerRow.id, name: viewerRow.name, isProducer: producers.has(viewerRow.id), consumes: viewerConsumes }
       : null,
     power,
+    ownPower,
     today,
   };
+}
+
+/**
+ * The 5-minute statistics move every five minutes while the page asks every
+ * minute: kept two minutes per member.
+ */
+const OWN_CURVE_TTL_MS = 2 * 60 * 1000;
+const ownCurveCache = new Map<string, { at: number; samples: Array<{ ts: string; w: number }> }>();
+
+/**
+ * One member's draw at their meter since local midnight, from Home
+ * Assistant's 5-minute means — their import sensor, or for a producer
+ * without one the import side of their export sensor, as `readPower` reads
+ * it at the instant. Best-effort: empty when Home Assistant cannot be read.
+ */
+async function readOwnCurve(siteId: string, partyId: string, now: Date): Promise<Array<{ ts: string; w: number }>> {
+  const sensors = (await activeSensors(siteId, "live")).filter((s) => s.partyId === partyId);
+  const imports = sensors.filter((s) => s.kind === "live_import_power");
+  const source = imports.length > 0 ? imports : sensors.filter((s) => s.kind === "live_export_power");
+  if (source.length === 0) return [];
+  const key = `${partyId}:${source.map((s) => `${s.entityId}:${s.inverted ? 1 : 0}`).sort().join(",")}`;
+  const cached = ownCurveCache.get(key);
+  if (cached && now.getTime() - cached.at < OWN_CURVE_TTL_MS) return cached.samples;
+  try {
+    const { hour, minute } = localHourMinute(now);
+    const start = new Date(now.getTime() - (hour * 60 + minute) * 60 * 1000);
+    start.setUTCSeconds(0, 0);
+    const means = await fetchStatisticMeans([...new Set(source.map((s) => s.entityId))], start, now, "5minute");
+    const byBucket = new Map<number, number>();
+    for (const s of source) {
+      for (const b of means.get(s.entityId) ?? []) {
+        const value = s.inverted ? -b.mean : b.mean;
+        // An import sensor counts the draw floored; an export sensor counts
+        // it as its other sign.
+        const draw = imports.length > 0 ? Math.max(value, 0) : -value;
+        byBucket.set(b.start.getTime(), (byBucket.get(b.start.getTime()) ?? 0) + draw);
+      }
+    }
+    const samples = [...byBucket.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([t, w]) => ({ ts: new Date(t).toISOString(), w: Math.max(Math.round(w), 0) }));
+    ownCurveCache.set(key, { at: now.getTime(), samples });
+    return samples;
+  } catch {
+    return cached?.samples ?? [];
+  }
 }
 
 /** The instant's watts, from the participants' live sensors. */
