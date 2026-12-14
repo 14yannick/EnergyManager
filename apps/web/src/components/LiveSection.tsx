@@ -446,7 +446,10 @@ function DayLegend({
   const t = useT();
   return (
     <ul className="flex flex-wrap justify-center gap-x-4 gap-y-1 px-2 pt-3 text-xs text-slate-600">
-      {(payload ?? []).map((entry) => {
+      {/* A custom legend is handed every series, those marked
+          legendType="none" included — the invisible base of the direct-use
+          band among them: dropped here, as recharts' own legend does. */}
+      {(payload ?? []).filter((entry) => entry.type !== "none").map((entry) => {
         const key = String(entry.dataKey ?? entry.value);
         const isRate = entry.dataKey === "feedInRate";
         const off = hidden?.has(key) ?? false;
@@ -1226,26 +1229,44 @@ function PowerDayChart({
           isAnimationActive={false}
           connectNulls
         />
-        {/* What stayed — used at home or put in the battery — as a pale
-            area from the axis, in the sun's yellow; what the panels deliver
-            and what left the house for the vZEV as lines at their own
-            values, so each can be read off the axis directly. */}
+        {/* What the panels deliver and what left the house for the vZEV as
+            lines at their own values; what stayed — used at home or put in
+            the battery — as a pale band in the sun's yellow between the two,
+            stacked on an invisible base at the vZEV line's height, so the
+            band's top is production. Where the battery sends out more than
+            the panels make, the band is simply empty. */}
         {hasSamples && (
           <>
             {showLoad && (
-              <Area
-                type="linear"
-                dataKey="kept"
-                name={keptLabel}
-                hide={hidden.has("kept")}
-                stroke="none"
-                fill={KEPT_COLOR}
-                fillOpacity={0.3}
-                legendType="rect"
-                dot={false}
-                activeDot={false}
-                isAnimationActive={false}
-              />
+              <>
+                <Area
+                  type="linear"
+                  dataKey="exp"
+                  stackId="direct"
+                  stroke="none"
+                  fill="none"
+                  legendType="none"
+                  tooltipType="none"
+                  dot={false}
+                  activeDot={false}
+                  isAnimationActive={false}
+                  hide={hidden.has("kept")}
+                />
+                <Area
+                  type="linear"
+                  dataKey="kept"
+                  stackId="direct"
+                  name={keptLabel}
+                  hide={hidden.has("kept")}
+                  stroke="none"
+                  fill={KEPT_COLOR}
+                  fillOpacity={0.3}
+                  legendType="rect"
+                  dot={false}
+                  activeDot={false}
+                  isAnimationActive={false}
+                />
+              </>
             )}
             <Line
               type="linear"
