@@ -8,6 +8,7 @@ import { loadVzevSettlement } from "../vzev/settlement.js";
 import { getDailySavings } from "../savings/service.js";
 import { fetchHaNumericStates, fetchStatisticMeans } from "./haClient.js";
 import { localHourMinute } from "./skyReference.js";
+import { loadChargeSources } from "./batteryCharge.js";
 import { SITE_TZ, localDayHour } from "./forecastCurve.js";
 
 /**
@@ -213,7 +214,7 @@ async function readToday(
   const fromBound = sql`(${day}::date at time zone ${zone})`;
   const toBoundExclusive = sql`((${day}::date + interval '1 day') at time zone ${zone})`;
   const viewerProduces = viewerId != null && producers.has(viewerId);
-  const [made, settlement, house, plantOwnUse, vzevRates] = await Promise.all([
+  const [made, settlement, house, plantOwnUse, vzevRates, chargeSources] = await Promise.all([
     db
       .select({
         productionKwh: sql<string>`coalesce(sum(${intervalMetrics.valueKwh}) filter (where ${intervalMetrics.metricKind} = 'production'), 0)`,
@@ -265,6 +266,7 @@ async function readToday(
           gt(tariffPeriods.endTs, now),
         ),
       ),
+    loadChargeSources(siteId, fromBound, toBoundExclusive),
   ]);
   // Before then nothing is shared: everybody's draw came off the grid, and
   // every kWh fed in went on to it — as the revenue and the bills count it.
@@ -273,7 +275,13 @@ async function readToday(
   // What the plants made is their AC production plus what went into their
   // batteries, which production alone never counted — the same "made" the
   // day's curve shows.
-  const producedKwh = toNumber(made[0]?.productionKwh ?? "0") + toNumber(made[0]?.batteryChargeKwh ?? "0");
+  // Only the battery charge the panels supplied: a night trickle from the
+  // grid is no part of what the plants made (see splitBatteryCharge).
+  const gridChargeKwh = [...chargeSources.values()].reduce((sum, c) => sum + c.gridKwh, 0);
+  const producedKwh = Math.max(
+    toNumber(made[0]?.productionKwh ?? "0") + toNumber(made[0]?.batteryChargeKwh ?? "0") - gridChargeKwh,
+    toNumber(made[0]?.productionKwh ?? "0"),
+  );
 
   const members = new Set([...otherIds, ...(viewerId ? [viewerId] : [])]);
   const covered = new Map<string, { local: number; grid: number }>();

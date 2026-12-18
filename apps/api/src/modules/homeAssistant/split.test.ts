@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitInverterOutput } from "./split.js";
+import { splitBatteryCharge, splitInverterOutput } from "./split.js";
 
 describe("splitInverterOutput", () => {
   it("attributes nothing to PV at night, however much AC the inverter put out", () => {
@@ -123,5 +123,46 @@ describe("splitInverterOutput — the battery cannot out-deliver what it dischar
     });
     expect(r.batteryDischargeAcKwh).toBeCloseTo(0.41, 10);
     expect(r.productionKwh).toBe(0);
+  });
+});
+
+describe("splitBatteryCharge", () => {
+  it("puts a night trickle on the grid, not on the panels", () => {
+    // 2026-12-18 01:00: no sun, 0.09 kWh into the battery, 2.42 kWh imported.
+    const r = splitBatteryCharge({ batteryChargeKwh: 0.09, pvDcKwh: 0, importKwh: 2.42 });
+    expect(r.solarKwh).toBe(0);
+    expect(r.gridKwh).toBeCloseTo(0.09, 12);
+  });
+
+  it("leaves a sunny hour's charge with the panels", () => {
+    const r = splitBatteryCharge({ batteryChargeKwh: 4.5, pvDcKwh: 8.9, importKwh: 0.4 });
+    expect(r.solarKwh).toBe(4.5);
+    expect(r.gridKwh).toBe(0);
+  });
+
+  it("never calls more grid charge than the meter imported", () => {
+    // Counters ticking at different moments: charge a little above PV DC in
+    // an hour that exported. Nothing was drawn, so nothing is grid.
+    const exported = splitBatteryCharge({ batteryChargeKwh: 2.2, pvDcKwh: 2.0, importKwh: 0 });
+    expect(exported).toEqual({ solarKwh: 2.2, gridKwh: 0 });
+    const someImport = splitBatteryCharge({ batteryChargeKwh: 1.0, pvDcKwh: 0.2, importKwh: 0.3 });
+    expect(someImport.gridKwh).toBeCloseTo(0.3, 12);
+    expect(someImport.solarKwh).toBeCloseTo(0.7, 12);
+  });
+
+  it("cannot tell the sources apart without a PV figure", () => {
+    expect(splitBatteryCharge({ batteryChargeKwh: 0.5, pvDcKwh: null, importKwh: 3 })).toEqual({ solarKwh: 0.5, gridKwh: 0 });
+  });
+
+  it.each([
+    { batteryChargeKwh: 0.09, pvDcKwh: 0, importKwh: 2.42 },
+    { batteryChargeKwh: 4.5, pvDcKwh: 8.9, importKwh: 0.4 },
+    { batteryChargeKwh: 1.0, pvDcKwh: 0.2, importKwh: 0.3 },
+    { batteryChargeKwh: 0, pvDcKwh: 0, importKwh: 1 },
+  ])("splits the charge exactly, never negative (%o)", (input) => {
+    const r = splitBatteryCharge(input);
+    expect(r.solarKwh + r.gridKwh).toBeCloseTo(input.batteryChargeKwh, 12);
+    expect(r.solarKwh).toBeGreaterThanOrEqual(0);
+    expect(r.gridKwh).toBeGreaterThanOrEqual(0);
   });
 });

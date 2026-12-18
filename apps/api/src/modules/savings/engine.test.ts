@@ -1178,3 +1178,40 @@ describe("own vZEV consumption", () => {
     expect(r.exportRevenueChf).toBeCloseTo(5 * 0.06, 12);
   });
 });
+
+describe("battery charge from the grid", () => {
+  const base = {
+    date: "2026-12-18",
+    producedKwh: 0,
+    directUseKwh: 0,
+    batteryChargeKwh: 0,
+    batteryDischargeKwh: 0,
+    exportedKwh: 0,
+    exportLocalKwh: 0,
+    neighborConsumptionKwh: 0,
+    purchaseRateChfPerKwh: 0.248,
+    sellRateChfPerKwh: 0.06,
+    neighborSellRateChfPerKwh: null,
+  };
+
+  it("costs the purchase rate, off the battery's net and the total with the battery", () => {
+    const r = computeSavingsFromInputs({ ...base, batteryGridChargeKwh: 0.48 });
+    expect(r.batteryGridChargeCostChf).toBeCloseTo(0.48 * 0.248, 12);
+    expect(r.batteryRevenueChf).toBeCloseTo(-0.48 * 0.248, 12);
+    expect(r.savingsWithBatteryChf).toBeCloseTo(-0.48 * 0.248, 12);
+    // No battery, no grid charge: the counterfactual does not carry it.
+    expect(r.savingsWithoutBatteryChf).toBeCloseTo(0, 12);
+  });
+
+  it("is not an export forgone: the feed-in opportunity cost only covers solar charge", () => {
+    const r = computeSavingsFromInputs({ ...base, batteryGridChargeKwh: 0.48 });
+    expect(r.batteryChargingCostChf).toBe(0);
+    expect(r.noBatteryDirectExportRevenueChf).toBe(0);
+  });
+
+  it("changes nothing when there is none", () => {
+    const without = computeSavingsFromInputs(base);
+    const zero = computeSavingsFromInputs({ ...base, batteryGridChargeKwh: 0 });
+    expect(zero).toEqual(without);
+  });
+});

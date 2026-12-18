@@ -114,6 +114,8 @@ export const fr: Record<keyof typeof en, string> = {
   "calc.forgone": "Injection perdue",
   "calc.forgoneNote":
     "La charge en AC, soit l'injection qu'elle a remplacée, valorisée au tarif de reprise du moment où elle a été stockée",
+  "calc.gridCharge": "Chargée depuis le réseau",
+  "calc.gridChargeNote": "Prélevé sur le réseau pour maintenir la batterie à son seuil, au prix d'achat — acheté, pas produit",
   "calc.toHouse": "Déchargé vers la maison",
   "calc.toHouseNote": "A couvert la consommation, donc vaut l'achat qu'elle a évité",
   "calc.toGrid": "Déchargé vers le réseau",

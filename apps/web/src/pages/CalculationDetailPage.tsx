@@ -285,6 +285,24 @@ function DayBlocks({ day }: { day: SavingsDayDetail }) {
           rateChfPerKwh: s.purchaseRateChfPerKwh,
         }),
       },
+      // Only on a day that has any: what the battery drew from the grid,
+      // bought at the purchase rate — a cost, not part of what was made.
+      ...(totals.batteryGridChargeKwh >= 0.005
+        ? [
+            {
+              key: "grid-charge",
+              label: "calc.gridCharge" as const,
+              note: "calc.gridChargeNote" as const,
+              kwh: totals.batteryGridChargeKwh,
+              chf: -totals.batteryGridChargeCostChf,
+              slot: (s) => ({
+                kwh: s.batteryGridChargeKwh,
+                chf: -s.batteryGridChargeCostChf,
+                rateChfPerKwh: s.purchaseRateChfPerKwh,
+              }),
+            } satisfies Line,
+          ]
+        : []),
       {
         key: "to-grid",
         label: "calc.toGrid",

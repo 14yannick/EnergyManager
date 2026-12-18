@@ -6,6 +6,7 @@ import { activeSensors } from "../partySensors/service.js";
 import { fetchHaNumericStates, fetchHaSunPosition, fetchSolarForecast, fetchStatisticMeans } from "./haClient.js";
 import { SITE_TZ, forecastForDay, localDayHour, mergeForecastSources } from "./forecastCurve.js";
 import { bestByHour, localHourMinute, referenceAt } from "./skyReference.js";
+import { loadChargeSources } from "./batteryCharge.js";
 
 /**
  * The forecast, remembered for a few minutes.
@@ -88,7 +89,7 @@ async function todaysCurve(siteId: string, now: Date): Promise<LiveDayCurve | nu
     eq(intervalMetrics.siteId, siteId),
     sql`(${intervalMetrics.ts} at time zone ${zone})::date = ${day}::date`,
   );
-  const [rows, sources] = await Promise.all([
+  const [rows, sources, chargeSources] = await Promise.all([
     // All three per hour in one pass, so the chart can draw the split —
     // made this hour, and how much of it left — not just the day's totals.
     db
@@ -103,14 +104,30 @@ async function todaysCurve(siteId: string, now: Date): Promise<LiveDayCurve | nu
       .groupBy(localHour)
       .orderBy(localHour),
     cachedForecastSources(),
+    loadChargeSources(siteId, sql`(${day}::date at time zone ${zone})`, sql`((${day}::date + interval '1 day') at time zone ${zone})`),
   ]);
+
+  // What the grid put into the battery, per local hour: no part of what the
+  // panels made, so it comes off the hour's battery charge (see
+  // splitBatteryCharge).
+  const gridChargeByHour = new Map<number, number>();
+  for (const [ts, c] of chargeSources) {
+    const { hour } = localHourMinute(new Date(ts));
+    gridChargeByHour.set(hour, (gridChargeByHour.get(hour) ?? 0) + c.gridKwh);
+  }
+  const solarCharge = (hour: number, raw: string) => Math.max(Number(raw) - (gridChargeByHour.get(hour) ?? 0), 0);
 
   const round = (v: string) => Number(Number(v).toFixed(3));
   // An hour with none of the three yet — night, or one not synced yet —
   // still needs no row at all, same as `production` alone did before.
-  const nonZero = rows.filter((r) => round(r.productionKwh) || round(r.batteryChargeKwh) || round(r.exportLocalKwh));
+  const nonZero = rows.filter(
+    (r) => round(r.productionKwh) || round(String(solarCharge(r.hour, r.batteryChargeKwh))) || round(r.exportLocalKwh),
+  );
   const actual: HourKwh[] = nonZero.map((r) => ({ hour: r.hour, kwh: round(r.productionKwh) }));
-  const batteryCharge: HourKwh[] = nonZero.map((r) => ({ hour: r.hour, kwh: round(r.batteryChargeKwh) }));
+  const batteryCharge: HourKwh[] = nonZero.map((r) => ({
+    hour: r.hour,
+    kwh: round(String(solarCharge(r.hour, r.batteryChargeKwh))),
+  }));
   const exportedLocal: HourKwh[] = nonZero.map((r) => ({ hour: r.hour, kwh: round(r.exportLocalKwh) }));
   const forecast = forecastForDay(mergeForecastSources(sources), day);
   if (actual.length === 0 && forecast.length === 0) return null;

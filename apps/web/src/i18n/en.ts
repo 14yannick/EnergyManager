@@ -111,6 +111,8 @@ export const en = {
   "calc.forgone": "Export forgone",
   "calc.forgoneNote":
     "The charge as AC, which is the export it displaced, priced at the feed-in rate of the moment it was stored",
+  "calc.gridCharge": "Charged from the grid",
+  "calc.gridChargeNote": "Drawn from the grid to keep the battery at its floor, at the purchase rate — bought, not made",
   "calc.toHouse": "Discharged to the house",
   "calc.toHouseNote": "Covered load, so worth the import it avoided",
   "calc.toGrid": "Discharged to the grid",

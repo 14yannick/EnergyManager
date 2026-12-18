@@ -52,6 +52,7 @@ import {
 } from "./engine.js";
 import { plantSettingsOf } from "../sites/plant.js";
 import { loadVzevSettlement } from "../vzev/settlement.js";
+import { loadChargeSources } from "../homeAssistant/batteryCharge.js";
 
 /**
  * Every rate that can apply inside the bounds: tariff periods, the day-ahead
@@ -127,7 +128,7 @@ async function loadPricedSlots(
   // to the participants or on to the grid — comes from the settlement, which
   // takes the grid provider's figures where they are in and works the split
   // out where they are not (see vzev/settlement.ts).
-  const [plant, readingRows, settlement, resolveRate] = await Promise.all([
+  const [plant, readingRows, settlement, resolveRate, chargeSources] = await Promise.all([
     plantSettingsOf(siteId),
     db
       .select({
@@ -175,6 +176,7 @@ async function loadPricedSlots(
       .orderBy(intervalMetrics.ts),
     loadVzevSettlement(siteId, fromBound, toBoundExclusive),
     loadRateResolver(siteId, fromBound, toBoundExclusive),
+    loadChargeSources(siteId, fromBound, toBoundExclusive),
   ]);
   const settledAt = new Map(settlement.map((s) => [s.ts.getTime(), s]));
 
@@ -184,7 +186,11 @@ async function loadPricedSlots(
   const slots = readingRows.map((row) => {
     const instantIso = row.ts.toISOString();
     const producedKwh = toNumber(row.producedKwh);
-    const batteryChargeKwh = toNumber(row.batteryChargeKwh);
+    // Only the charge the panels supplied: it is what the plant made beyond
+    // its AC production, and what could otherwise have been exported. A
+    // night trickle from the grid is neither (see splitBatteryCharge).
+    const batteryGridChargeKwh = chargeSources.get(row.ts.getTime())?.gridKwh ?? 0;
+    const batteryChargeKwh = Math.max(toNumber(row.batteryChargeKwh) - batteryGridChargeKwh, 0);
     const batteryDischargeKwh = toNumber(row.batteryDischargeKwh);
     const settled = settledAt.get(row.ts.getTime());
     // What reached the grid and is paid at the feed-in rate, everything that
@@ -211,6 +217,7 @@ async function loadPricedSlots(
       // battery pushed out, which was never the panels' to begin with.
       directUseKwh: computeDirectUseKwh({ producedKwh, exportedKwh: exportLocalKwh, batteryDischargeKwh }),
       batteryChargeKwh,
+      batteryGridChargeKwh,
       batteryDischargeKwh,
       exportedKwh,
       exportLocalKwh,

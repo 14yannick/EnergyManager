@@ -609,6 +609,13 @@ export interface DailySavings {
    * the grid's price, and nothing was spared.
    */
   ownVzevRevenueChf: number;
+  /** What the battery drew from the grid — no part of what the panels made (see splitBatteryCharge). */
+  batteryGridChargeKwh: number;
+  /**
+   * Its cost at the purchase rate: money actually spent, taken off the
+   * battery's net revenue and the total with the battery.
+   */
+  batteryGridChargeCostChf: number;
 }
 
 /**

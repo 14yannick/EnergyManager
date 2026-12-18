@@ -398,7 +398,8 @@ function flowTotals(row: DailySavings | undefined): { chf: number; kwh: number }
       row.directConsumptionRevenueChf +
       row.ownVzevRevenueChf +
       row.directExportRevenueChf +
-      row.batteryDischargeConsumedValueChf +
+      row.batteryDischargeConsumedValueChf -
+      row.batteryGridChargeCostChf +
       row.batteryDischargeExportedValueChf +
       row.neighborSellRevenueChf +
       row.rcpFixedAdvantageChf,
@@ -430,7 +431,10 @@ function revenueFlows(row: DailySavings | undefined): { chf: RevenueFlows; kwh: 
       // Split by where it went: the house, at the purchase price it
       // spared, and the grid, at the feed-in rate it fetched. Together
       // still the gross discharge value.
-      battery: row?.batteryDischargeConsumedValueChf ?? 0,
+      // Less what charging it from the grid cost: that energy was bought, so
+      // only the rest of its value is revenue — and the stack still sums to
+      // the total with the battery.
+      battery: (row?.batteryDischargeConsumedValueChf ?? 0) - (row?.batteryGridChargeCostChf ?? 0),
       batteryExport: row?.batteryDischargeExportedValueChf ?? 0,
       // Everything the vZEV took: the participants' purchases, and what the
       // producers drew back from their own feed-in — worth the purchase

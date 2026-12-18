@@ -120,6 +120,8 @@ export const de: Record<keyof typeof en, string> = {
   "calc.forgone": "Entgangene Einspeisung",
   "calc.forgoneNote":
     "Die Ladung als AC, also die verdrängte Einspeisung, bewertet zum Rücklieferungstarif des Moments, in dem sie gespeichert wurde",
+  "calc.gridCharge": "Vom Netz geladen",
+  "calc.gridChargeNote": "Aus dem Netz bezogen, um die Batterie auf ihrer Untergrenze zu halten, zum Bezugspreis — gekauft, nicht erzeugt",
   "calc.toHouse": "Ins Haus entladen",
   "calc.toHouseNote": "Hat Verbrauch gedeckt, also wert so viel wie der vermiedene Bezug",
   "calc.toGrid": "Ins Netz entladen",

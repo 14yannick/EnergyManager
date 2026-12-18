@@ -121,6 +121,8 @@ export interface SavingsInputs {
    * without a settlement has none.
    */
   ownVzevKwh?: number;
+  /** What the battery drew from the grid this interval (see splitBatteryCharge). */
+  batteryGridChargeKwh?: number;
   /**
    * Grid import. Optional because nothing priced depends on it: it rides
    * along unchanged (see `DailySavings.importedKwh`), and a caller with no
@@ -155,6 +157,12 @@ export interface BatteryRevenueInputs {
   /** Fraction (0-1). Falls back to DEFAULT_BATTERY_CONVERSION_LOSS. */
   batteryConversionLoss?: number;
   batteryChargeKwh: number;
+  /**
+   * What the battery drew from the grid (see splitBatteryCharge) — bought at
+   * the purchase rate, where `batteryChargeKwh` (the panels' part) only cost
+   * the export it displaced. Optional: none is assumed without it.
+   */
+  batteryGridChargeKwh?: number;
   batteryDischargeKwh: number;
   exportedKwh: number;
   purchaseRateChfPerKwh: number | null;
@@ -166,6 +174,8 @@ export interface BatteryRevenue {
   dischargeConsumedKwh: number;
   dischargeExportedKwh: number;
   chargingCostChf: number;
+  /** What charging from the grid cost, at the purchase rate: money actually spent. */
+  gridChargeCostChf: number;
   dischargeConsumedValueChf: number;
   dischargeExportedValueChf: number;
   batteryRevenueChf: number;
@@ -193,14 +203,20 @@ export function computeBatteryRevenue(inputs: BatteryRevenueInputs): BatteryReve
   const dischargeConsumedValueChf =
     purchaseRateChfPerKwh != null ? dischargeConsumedKwh * purchaseRateChfPerKwh : 0;
   const dischargeExportedValueChf = sellRateChfPerKwh != null ? exported * sellRateChfPerKwh : 0;
+  // Grid charge is bought, so it costs the purchase rate in full — metered on
+  // the battery's DC side, which the meter's AC draw is a little above; the
+  // difference is the conversion loss and is small.
+  const gridChargeCostChf =
+    purchaseRateChfPerKwh != null ? Math.max(inputs.batteryGridChargeKwh ?? 0, 0) * purchaseRateChfPerKwh : 0;
 
   return {
     dischargeConsumedKwh,
     dischargeExportedKwh: exported,
     chargingCostChf,
+    gridChargeCostChf,
     dischargeConsumedValueChf,
     dischargeExportedValueChf,
-    batteryRevenueChf: dischargeConsumedValueChf + dischargeExportedValueChf - chargingCostChf,
+    batteryRevenueChf: dischargeConsumedValueChf + dischargeExportedValueChf - chargingCostChf - gridChargeCostChf,
   };
 }
 
@@ -219,6 +235,7 @@ export function computeSavingsFromInputs(inputs: SavingsInputs): DailySavings {
     producedKwh: inputs.producedKwh,
     batteryConversionLoss: inputs.batteryConversionLoss,
     batteryChargeKwh,
+    batteryGridChargeKwh: inputs.batteryGridChargeKwh,
     batteryDischargeKwh,
     exportedKwh,
     purchaseRateChfPerKwh: purchaseRate,
@@ -250,7 +267,11 @@ export function computeSavingsFromInputs(inputs: SavingsInputs): DailySavings {
     purchaseRate != null && neighborSellRate != null ? ownVzevKwh * (purchaseRate - neighborSellRate) : 0;
   // Every kWh the site produced ends up in exactly one of these: used at home
   // (directly or through the battery), sold to a participant, or exported.
-  const savingsWithBatteryChf = selfConsumptionValueChf + exportRevenueChf + neighborSellRevenueChf + ownVzevRevenueChf;
+  // Less what charging the battery from the grid cost: money actually spent,
+  // and gone again from the counterfactual below, which has no battery to
+  // charge — so the battery's net figure carries it, as it should.
+  const savingsWithBatteryChf =
+    selfConsumptionValueChf + exportRevenueChf + neighborSellRevenueChf + ownVzevRevenueChf - revenue.gridChargeCostChf;
 
   /*
    * Counterfactual: the same site without a battery.
@@ -314,6 +335,8 @@ export function computeSavingsFromInputs(inputs: SavingsInputs): DailySavings {
     savingsWithoutBatteryChf,
     batteryOnlySavingsChf,
     batteryChargingCostChf: revenue.chargingCostChf,
+    batteryGridChargeKwh: Math.max(inputs.batteryGridChargeKwh ?? 0, 0),
+    batteryGridChargeCostChf: revenue.gridChargeCostChf,
     batteryDischargeConsumedKwh: revenue.dischargeConsumedKwh,
     batteryDischargeExportedKwh: revenue.dischargeExportedKwh,
     batteryDischargeConsumedValueChf: revenue.dischargeConsumedValueChf,
@@ -368,6 +391,8 @@ const SUMMABLE_FIELDS = [
   "noBatteryDirectExportRevenueChf",
   "ownVzevKwh",
   "ownVzevRevenueChf",
+  "batteryGridChargeKwh",
+  "batteryGridChargeCostChf",
 ] as const satisfies readonly (keyof DailySavings)[];
 
 /**

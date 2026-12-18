@@ -83,3 +83,45 @@ export function splitInverterOutput(input: SplitInput): SplitResult {
   // the measured total regardless of floating-point rounding.
   return { productionKwh, batteryDischargeAcKwh: inverterAcKwh - productionKwh };
 }
+
+/**
+ * Where the battery's charge came from in one hour: the panels, or the grid.
+ *
+ * On this hybrid system the panels charge the battery on the DC side, so that
+ * charge never appears as AC production — "what the plant made" is therefore
+ * production plus battery charge. That only holds for charge the panels
+ * supplied. In winter the battery also takes a trickle from the grid at night
+ * (0.48 kWh on 2026-12-18, with the sun down) to keep itself at its floor, and
+ * counting that as made shows solar production at midnight.
+ *
+ * The grid can only have supplied charge the panels could not: whatever
+ * exceeds the hour's PV DC. And only as much as the producer's meter actually
+ * imported that hour — which is what keeps the counters' ticking at different
+ * moments inside a sunny hour (see splitInverterOutput) from being mistaken
+ * for grid charge: in an hour that exported, nothing was drawn to charge with.
+ * Hourly, because `pv_dc` only exists hourly. Without a PV figure for the hour
+ * nothing can be told apart, and the charge stays the panels', as before.
+ */
+export interface ChargeSourceInput {
+  /** DC into the battery over the hour. */
+  batteryChargeKwh: number;
+  /** The panels' DC yield over the hour; null when Home Assistant has none. */
+  pvDcKwh: number | null;
+  /** What the producer's meter drew from the grid over the hour. */
+  importKwh: number;
+}
+
+export interface ChargeSourceResult {
+  /** Charge the panels supplied — the part that belongs to what the plant made. */
+  solarKwh: number;
+  /** Charge drawn from the grid. Together they sum to the charge. */
+  gridKwh: number;
+}
+
+export function splitBatteryCharge(input: ChargeSourceInput): ChargeSourceResult {
+  const charge = Math.max(input.batteryChargeKwh, 0);
+  if (input.pvDcKwh == null) return { solarKwh: charge, gridKwh: 0 };
+  const beyondPv = Math.max(charge - Math.max(input.pvDcKwh, 0), 0);
+  const gridKwh = Math.min(beyondPv, Math.max(input.importKwh, 0));
+  return { solarKwh: charge - gridKwh, gridKwh };
+}
