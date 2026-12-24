@@ -580,6 +580,9 @@ export const fr: Record<keyof typeof en, string> = {
   "dash.units.period": "périodes",
 
   "dash.kpi": "Indicateurs",
+  "dash.gainPerKwh": "Gain par kWh vendu ou utilisé",
+  "dash.gainPerKwhHint": "Le gain total divisé par tous les kWh qui l'ont rapporté : vendus au réseau ou au RCPv, ou consommés à la maison (directement, depuis la batterie ou repris du RCPv) à la place d'un achat.",
+  "dash.gainPerKwhSub": "{kwh} kWh · vendus {sold} · utilisés {used}",
   "dash.soldPrice": "Prix moyen par kWh vendu",
   "dash.soldPriceSub": "{kwh} kWh sortis de la maison · réseau {grid} · participants {local}",
   "dash.soldUnpriced": "{kwh} kWh sans tarif, non comptés",

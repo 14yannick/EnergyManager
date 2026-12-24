@@ -204,7 +204,7 @@ export function PlantDashboard({ site, party }: { site: Site; party: Party }) {
             producer's own consumption with their consumption chart, and the
             saving without the battery and the battery's own revenue with
             the payback they drive — each beside the figures it is made of. */}
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
           <StatCard
             tone="sun"
             label={t("dash.withBatteryTotal")}
@@ -257,6 +257,29 @@ export function PlantDashboard({ site, party }: { site: Site; party: Party }) {
                   (summary.sold.unpricedKwh >= 0.5
                     ? ` · ${t("dash.soldUnpriced", { kwh: formatKwh(summary.sold.unpricedKwh, 0) })}`
                     : "")
+                : undefined
+            }
+          />
+          {/* The whole gain over every kWh that earned it — sold, or used in
+              place of a purchase: what a kWh of this plant was worth on
+              average, beside what a kWh sold fetched. */}
+          <StatCard
+            tone="sun"
+            label={t("dash.gainPerKwh")}
+            compare={vs((s) => s.gainPerKwhChf)}
+            hint={t("dash.gainPerKwhHint")}
+            value={summary?.gainPerKwhChf}
+            format={(v) => ct(v)}
+            sub={
+              summary
+                ? t("dash.gainPerKwhSub", {
+                    kwh: formatKwh(
+                      summary.energy.usedKwh + summary.energy.exportedGridKwh + summary.energy.exportedNeighbourKwh,
+                      0,
+                    ),
+                    sold: formatKwh(summary.energy.exportedGridKwh + summary.energy.exportedNeighbourKwh, 0),
+                    used: formatKwh(summary.energy.usedKwh, 0),
+                  })
                 : undefined
             }
           />

@@ -585,10 +585,14 @@ function summarizePeriodSavings(
       acc.batteryChargeKwh += r.batteryChargeKwh;
       acc.exportedGridKwh += r.exportedKwh;
       acc.exportedNeighbourKwh += r.neighborConsumptionKwh;
+      acc.usedKwh += r.directUseKwh + r.batteryDischargeConsumedKwh + r.ownVzevKwh;
       return acc;
     },
-    { producedKwh: 0, batteryChargeKwh: 0, exportedGridKwh: 0, exportedNeighbourKwh: 0 },
+    { producedKwh: 0, batteryChargeKwh: 0, exportedGridKwh: 0, exportedNeighbourKwh: 0, usedKwh: 0 },
   );
+  // Every kWh that earned the gain: sold, or used in place of a purchase.
+  const earningKwh = energy.usedKwh + energy.exportedGridKwh + energy.exportedNeighbourKwh;
+  const gainPerKwhChf = earningKwh > 0 ? totals.withBatteryChf / earningKwh : null;
 
   const daysWithData = rows.length; // "periods with data" — days or months, depending on periodsPerYear
   const avgDaily = {
@@ -621,7 +625,20 @@ function summarizePeriodSavings(
   };
 
   return {
-    summary: { from, to, totals, sold, soldPricePerKwhChf, energy, daysWithData, avgDaily, costs, payback, breakeven },
+    summary: {
+      from,
+      to,
+      totals,
+      sold,
+      soldPricePerKwhChf,
+      energy,
+      gainPerKwhChf,
+      daysWithData,
+      avgDaily,
+      costs,
+      payback,
+      breakeven,
+    },
     cumulative,
   };
 }

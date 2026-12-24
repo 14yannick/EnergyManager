@@ -590,6 +590,9 @@ export const de: Record<keyof typeof en, string> = {
   "dash.units.period": "Perioden",
 
   "dash.kpi": "Kennzahlen",
+  "dash.gainPerKwh": "Gewinn pro verkaufte oder genutzte kWh",
+  "dash.gainPerKwhHint": "Der Gesamtgewinn geteilt durch alle kWh, die ihn erbracht haben: ans Netz oder den vZEV verkauft, oder im Haus genutzt (direkt, aus der Batterie oder aus dem vZEV zurückbezogen) statt gekauft.",
+  "dash.gainPerKwhSub": "{kwh} kWh · verkauft {sold} · genutzt {used}",
   "dash.soldPrice": "Durchschnittspreis pro verkaufte kWh",
   "dash.soldPriceSub": "{kwh} kWh aus dem Haus · Netz {grid} · Teilnehmer {local}",
   "dash.soldUnpriced": "{kwh} kWh ohne Tarif, nicht berücksichtigt",

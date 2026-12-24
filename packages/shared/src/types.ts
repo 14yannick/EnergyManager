@@ -712,7 +712,19 @@ export interface SavingsSummary {
     exportedGridKwh: number;
     /** What left the house for the participants. */
     exportedNeighbourKwh: number;
+    /**
+     * What the plant's own house used of it: directly, out of the battery,
+     * and drawn back from the vZEV's feed-in by its producers.
+     */
+    usedKwh: number;
   };
+  /**
+   * The total gain per kWh that earned it — every kWh sold (to the grid or
+   * the vZEV) or used at home in place of a purchase: withBatteryChf over
+   * usedKwh + exportedGridKwh + exportedNeighbourKwh. The revenue chart's
+   * money stack over its energy stack. Null when no such kWh.
+   */
+  gainPerKwhChf: number | null;
   daysWithData: number;
   avgDaily: {
     withBatteryChf: number;

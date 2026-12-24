@@ -572,6 +572,9 @@ export const en = {
   "dash.units.period": "periods",
 
   "dash.kpi": "KPI",
+  "dash.gainPerKwh": "Gain per kWh sold or used",
+  "dash.gainPerKwhHint": "The total gain divided by every kWh that earned it: sold to the grid or the vZEV, or used at home (directly, from the battery or drawn back from the vZEV) in place of a purchase.",
+  "dash.gainPerKwhSub": "{kwh} kWh · sold {sold} · used {used}",
   "dash.soldPrice": "Average price per kWh sold",
   "dash.soldPriceSub": "{kwh} kWh left the house · grid {grid} · participants {local}",
   "dash.soldUnpriced": "{kwh} kWh with no rate, left out",

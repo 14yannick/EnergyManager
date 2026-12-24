@@ -1215,3 +1215,41 @@ describe("battery charge from the grid", () => {
     expect(zero).toEqual(without);
   });
 });
+
+describe("gain per kWh sold or used", () => {
+  const costs = { battery: 4000, solar: 12000, total: 16000 };
+  const day = (over: Partial<Parameters<typeof computeSavingsFromInputs>[0]> = {}) =>
+    computeSavingsFromInputs({
+      date: "2026-06-01",
+      producedKwh: 45,
+      directUseKwh: 5,
+      batteryChargeKwh: 0,
+      batteryDischargeKwh: 0,
+      exportedKwh: 30,
+      exportLocalKwh: 40,
+      neighborConsumptionKwh: 10,
+      purchaseRateChfPerKwh: 0.3,
+      sellRateChfPerKwh: 0.08,
+      neighborSellRateChfPerKwh: 0.2,
+      ...over,
+    });
+  const summarize = (rows: DailySavings[]) => summarizeSavings(rows, costs, "2026-06-01", "2026-06-30").summary;
+
+  it("is the total gain over every kWh sold or used in place of a purchase", () => {
+    const s = summarize([day()]);
+    // 5 kWh used (×0.30) + 30 to the grid (×0.08) + 10 to participants (×0.20), over 45 kWh.
+    expect(s.energy.usedKwh).toBe(5);
+    expect(s.gainPerKwhChf).toBeCloseTo((5 * 0.3 + 30 * 0.08 + 10 * 0.2) / 45, 10);
+    expect(s.gainPerKwhChf).toBeCloseTo(s.totals.withBatteryChf / 45, 10);
+  });
+
+  it("counts what the battery gave the house and the producer's own vZEV draw as used", () => {
+    const s = summarize([day({ batteryDischargeKwh: 4, ownVzevKwh: 1 })]);
+    expect(s.energy.usedKwh).toBeCloseTo(5 + 4 + 1, 10);
+  });
+
+  it("is null when nothing was sold or used", () => {
+    const s = summarize([day({ producedKwh: 0, directUseKwh: 0, exportedKwh: 0, exportLocalKwh: 0, neighborConsumptionKwh: 0 })]);
+    expect(s.gainPerKwhChf).toBeNull();
+  });
+});
