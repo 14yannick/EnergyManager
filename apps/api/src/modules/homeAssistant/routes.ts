@@ -4,6 +4,7 @@ import { env } from "../../config/env.js";
 import { syncDynamicTariffs } from "../dynamicTariffs/service.js";
 import { listHaSensorsByDeviceClass } from "./haClient.js";
 import { getLiveEnergyView } from "./liveView.js";
+import { forParticipant } from "./participantView.js";
 import { getVzevLiveView } from "./vzevView.js";
 import { listHaDynamicTariffEntities, listHaStatistics, syncHomeAssistant } from "./service.js";
 
@@ -58,7 +59,7 @@ export async function homeAssistantRoutes(app: FastifyInstance) {
     async (req, reply) => {
       const view = await getLiveEnergyView(req.params.siteId);
       if (!view) return reply.status(404).send({ error: "not_found" });
-      return view;
+      return req.identity.role === "participant" ? forParticipant(view) : view;
     },
   );
 
