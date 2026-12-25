@@ -6,6 +6,8 @@ import type {
   CostItemInput,
   CostItemsSummary,
   CumulativeSavingsPoint,
+  DashboardPreferences,
+  DashboardSettings,
   DailySavings,
   DynamicTariffRate,
   GridTariffPosition,
@@ -104,6 +106,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  dashboard: {
+    settings: (siteId: string) => request<DashboardSettings>(`/sites/${siteId}/dashboard-settings`),
+    saveSettings: (siteId: string, input: DashboardSettings) =>
+      request<DashboardSettings>(`/sites/${siteId}/dashboard-settings`, { method: "PUT", body: JSON.stringify(input) }),
+    preferences: () => request<DashboardPreferences>("/me/preferences"),
+    savePreferences: (input: DashboardPreferences) =>
+      request<DashboardPreferences>("/me/preferences", { method: "PUT", body: JSON.stringify(input) }),
+  },
   sites: {
     list: () => request<Site[]>("/sites"),
     create: (input: SiteCreateInput) => request<Site>("/sites", { method: "POST", body: JSON.stringify(input) }),

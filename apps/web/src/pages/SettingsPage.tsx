@@ -6,6 +6,7 @@ import { api } from "../api/client";
 import { chooseSite, useCurrentSite } from "../lib/useCurrentSite";
 import { Field } from "../components/Field";
 import { PartiesSection } from "../components/PartiesSection";
+import { DashboardTilesSection } from "../components/DashboardTilesSection";
 import { useI18n, useT } from "../i18n/context";
 import { useCanEdit } from "../lib/useIdentity";
 
@@ -46,6 +47,8 @@ export function SettingsPage() {
       {/* Who is in the site comes first: it is what an administrator is
           here for most often, and the rest of the page is set once. */}
       <PartiesSection siteId={site.id} canEdit={canEdit} />
+
+      <DashboardTilesSection key={site.id} siteId={site.id} canEdit={canEdit} />
 
       {/* What is left of Home Assistant at the level of the site: which price
           feed it is priced by, and the sync. Every sensor of a meter is mapped on the

@@ -17,6 +17,7 @@ import { invoiceRoutes } from "./modules/invoices/routes.js";
 import { communityRoutes } from "./modules/community/routes.js";
 import { consumptionRoutes } from "./modules/consumption/routes.js";
 import { meRoutes } from "./modules/me/routes.js";
+import { dashboardRoutes } from "./modules/dashboards/routes.js";
 import { cfAccessRoutes } from "./modules/cfAccess/routes.js";
 import { googleDriveRoutes } from "./modules/googleDrive/routes.js";
 import { registerAuth } from "./auth/plugin.js";
@@ -60,6 +61,7 @@ export async function buildApp() {
   await app.register(communityRoutes);
   await app.register(consumptionRoutes);
   await app.register(meRoutes);
+  await app.register(dashboardRoutes);
   await app.register(cfAccessRoutes);
   await app.register(googleDriveRoutes);
 

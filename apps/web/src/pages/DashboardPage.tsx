@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { effectiveSensorProfile, isVzevMember } from "@energy-manager/shared";
+import { dashboardRolesOf, effectiveSensorProfile, isVzevMember } from "@energy-manager/shared";
 import { api } from "../api/client";
 import { useT } from "../i18n/context";
 import { useIdentity } from "../lib/useIdentity";
@@ -22,6 +22,9 @@ import { ConsumptionDashboard } from "./ConsumptionDashboard";
  * one, else on the first that feeds in; in a member's shoes (see useProxy)
  * they get what that member gets — the consumption view, feed-in rate and
  * all the rest withheld — not the plant's figures with another name on.
+ *
+ * Which of the figures are drawn is then a matter of tiles: what the
+ * person's roles allow, arranged the way they like it (see TileBoard).
  */
 export function DashboardPage() {
   const t = useT();
@@ -56,13 +59,22 @@ export function DashboardPage() {
         partyName={proxy.party.name}
         ownerView={false}
         proxied
+        roles={["member"]}
       />
     );
   }
 
   if (isParticipant) {
     if (!me?.siteId || !me.partyId) return <p className="text-slate-500">{t("common.loading")}</p>;
-    return <ConsumptionDashboard siteId={me.siteId} partyId={me.partyId} partyName={me.partyName ?? ""} ownerView={false} />;
+    return (
+      <ConsumptionDashboard
+        siteId={me.siteId}
+        partyId={me.partyId}
+        partyName={me.partyName ?? ""}
+        ownerView={false}
+        roles={dashboardRolesOf("participant", null)}
+      />
+    );
   }
 
   if (!site) return <p className="text-slate-500">{t("common.loading")}</p>;
@@ -71,15 +83,14 @@ export function DashboardPage() {
   }
   if (!party) return <p className="text-slate-500">{t("common.loading")}</p>;
 
-  const plant = effectiveSensorProfile(party).feedIn;
+  // Their own household's, whichever party is in view: somebody without one
+  // is shown the plant's dashboard, and is no producer for it.
+  const home = partiesQuery.data?.find((p) => p.id === me?.homeParty?.id);
+  const roles = dashboardRolesOf(me?.role ?? "admin", home);
 
-  return (
-    <div className="space-y-6">
-      {plant ? (
-        <PlantDashboard site={site} party={party} />
-      ) : (
-        <ConsumptionDashboard siteId={site.id} partyId={party.id} partyName={party.name} ownerView />
-      )}
-    </div>
+  return effectiveSensorProfile(party).feedIn ? (
+    <PlantDashboard site={site} party={party} roles={roles} />
+  ) : (
+    <ConsumptionDashboard siteId={site.id} partyId={party.id} partyName={party.name} ownerView roles={roles} />
   );
 }

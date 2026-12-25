@@ -12,13 +12,14 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { rateBand, rateGradientStops, type FeedInRatePoint, type HourKwh, type LiveDayCurve, type PowerSample, type RateBand, type TomorrowForecast } from "@energy-manager/shared";
+import { rateBand, rateGradientStops, type FeedInRatePoint, type HourKwh, type LiveDayCurve, type PowerSample, type RateBand, type TileId, type TomorrowForecast } from "@energy-manager/shared";
 import { formatKwh, formatNumber } from "../lib/format";
 import { api } from "../api/client";
 import { PALETTE } from "../lib/palette";
 import { useT } from "../i18n/context";
 import { InfoTip } from "./InfoTip";
-import { LiveCards, hasLiveCards, ownDrawOf, useLiveView, type DayMoney } from "./LiveCards";
+import { liveCardTiles, ownDrawOf, useLiveView, type DayMoney } from "./LiveCards";
+import { usePreferences } from "../lib/useDashboard";
 import { LiveFlow, hasLiveFlow } from "./LiveFlow";
 import { VzevFlow, useVzevLive } from "./VzevFlow";
 import { rateAxisTicks } from "../lib/rateAxis";
@@ -73,7 +74,12 @@ function hourlyRate(
   return out;
 }
 
-export function LiveSection({
+/**
+ * The dashboard's "right now" half, as tiles: the live figures, the picture
+ * of the instant, and the day's curve. Only those the site has something
+ * for — an unset-up view is not a failure worth shouting about.
+ */
+export function useLiveTiles({
   siteId,
   owner,
   flow,
@@ -119,7 +125,7 @@ export function LiveSection({
    * the vZEV's advantage on their bill.
    */
   earnings?: boolean;
-}) {
+}): Partial<Record<TileId, ReactNode>> {
   const showFeedInRate = owner;
   const t = useT();
   const [dayView, setDayView] = useState<"today" | "tomorrow">("today");
@@ -187,15 +193,10 @@ export function LiveSection({
     enabled: showFeedInRate && !!siteId && !!live?.tomorrow && dayView === "tomorrow",
   });
 
-  if (!live) return null;
+  if (!live) return {};
   const feedInRateByHour = showFeedInRate ? hourlyRate(dayRateQuery.data, "rateChfPerKwh") : undefined;
   const purchaseRateByHour = showFeedInRate ? hourlyRate(dayRateQuery.data, "purchaseRateChfPerKwh") : undefined;
 
-  // The cards need a live entity each; the day's curve needs none — it
-  // reads production from the store and the forecast from Home Assistant's
-  // own energy setup. Show whichever the site has, and nothing when it has
-  // neither: an unset-up view is not a failure worth shouting about.
-  if (!hasLiveCards(live) && !own && !money && !live.today) return null;
   // The plant's picture needs its live sensors; without them there is only
   // the vZEV's, and nothing to switch between.
   const canSwitch = switchable && hasLiveFlow(live);
@@ -212,43 +213,35 @@ export function LiveSection({
     />
   ) : null;
 
-  return (
-    <section className="space-y-3">
-      <div>
-        <h2 className="text-sm font-medium text-slate-700">
-          {t("party.live")}
-          <InfoTip text={t("party.liveNote")} />
-        </h2>
-      </div>
-      <LiveCards live={live} own={own} money={money} />
-      {/* Side by side once there is room: the flow is square, the curve is
-          wide, and a full-width square below a full-width chart is a
-          screen of scrolling for two things that belong together. */}
-      <div className={hasFlow ? "grid gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : undefined}>
-        {/* Two pictures of the same instant. The plant's — panels, battery,
-            house — is the producer's, on the Dashboard. The vZEV's — what
-            was fed in and who took it — is every participant's. */}
-        {shown === "plant" && hasLiveFlow(live) && <LiveFlow siteId={siteId} live={live} tools={flowToggle} />}
-        {shown === "vzev" && <VzevFlow siteId={siteId} partyId={partyId} tools={flowToggle} />}
-        {live.today && (
-          <DayCurveChart
-            today={live.today}
-            tomorrow={live.tomorrow}
-            feedInRateByHour={feedInRateByHour}
-            purchaseRateByHour={purchaseRateByHour}
-            ratePoints={showFeedInRate ? dayRateQuery.data : undefined}
-            tomorrowRatePoints={showFeedInRate ? tomorrowRateQuery.data : undefined}
-            showLoad={showFeedInRate}
-            ownPower={ownPower}
-            ownLabel={ownLabel}
-            showTomorrow={showTomorrow}
-            dayView={dayView}
-            onDayViewChange={setDayView}
-          />
-        )}
-      </div>
-    </section>
-  );
+  return {
+    ...liveCardTiles({ live, own, money, t }),
+    // Two pictures of the same instant. The plant's — panels, battery,
+    // house — is the producer's. The vZEV's — what was fed in and who took
+    // it — is every participant's.
+    "live.flow": hasFlow ? (
+      shown === "plant" ? (
+        <LiveFlow siteId={siteId} live={live} tools={flowToggle} />
+      ) : (
+        <VzevFlow siteId={siteId} partyId={partyId} tools={flowToggle} />
+      )
+    ) : null,
+    "live.dayCurve": live.today && (
+      <DayCurveChart
+        today={live.today}
+        tomorrow={live.tomorrow}
+        feedInRateByHour={feedInRateByHour}
+        purchaseRateByHour={purchaseRateByHour}
+        ratePoints={showFeedInRate ? dayRateQuery.data : undefined}
+        tomorrowRatePoints={showFeedInRate ? tomorrowRateQuery.data : undefined}
+        showLoad={showFeedInRate}
+        ownPower={ownPower}
+        ownLabel={ownLabel}
+        showTomorrow={showTomorrow}
+        dayView={dayView}
+        onDayViewChange={setDayView}
+      />
+    ),
+  };
 }
 
 // The same yellow/blue pair the admin dashboard's revenue chart stacks, with
@@ -277,37 +270,35 @@ const DRAW_COLOR = PALETTE.vzev;
 // on theirs — the same reading, "what my home uses", on each one's own page.
 const OWN_COLOR = PALETTE.ink;
 
-/** Where the chosen series are remembered — per browser, a convenience only. */
+/** Where they were remembered before preferences existed: read once, as the starting point. */
 const HIDDEN_SERIES_KEY = "energy-manager.dayChart.hidden";
 
+function seriesHiddenInBrowser(): string[] {
+  try {
+    const raw = window.localStorage.getItem(HIDDEN_SERIES_KEY);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
- * Which of the day chart's series the viewer has switched off, by dataKey,
- * kept in this browser. Storage that throws or is empty (a private window,
- * a preview) just means everything is shown.
+ * Which of the day chart's series the viewer has switched off, by dataKey —
+ * one of their preferences, so it follows them to another browser.
  */
 function useHiddenSeries(): [ReadonlySet<string>, (key: string) => void] {
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => {
-    try {
-      const raw = window.localStorage.getItem(HIDDEN_SERIES_KEY);
-      return new Set(raw ? (JSON.parse(raw) as string[]) : []);
-    } catch {
-      return new Set();
-    }
-  });
+  const { preferences, save } = usePreferences();
+  const current = preferences.hiddenSeries;
+  const hidden = useMemo(() => new Set(current ?? seriesHiddenInBrowser()), [current]);
   const toggle = (key: string) =>
-    setHidden((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      try {
-        window.localStorage.setItem(HIDDEN_SERIES_KEY, JSON.stringify([...next]));
-      } catch {
-        // Not remembered, but still switched for this visit.
-      }
-      return next;
+    save((p) => {
+      const next = new Set(p.hiddenSeries ?? seriesHiddenInBrowser());
+      if (!next.delete(key)) next.add(key);
+      return { ...p, hiddenSeries: [...next] };
     });
   return [hidden, toggle];
 }
+
 /**
  * The feed-in rate line is painted by how good the rate is at each height
  * (shared/feedInBands.ts): a loss, poor, fair, good, and better than

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Bar,
@@ -14,7 +14,14 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { effectiveSensorProfile, type DailySavings, type Party, type Site } from "@energy-manager/shared";
+import {
+  effectiveSensorProfile,
+  type DailySavings,
+  type DashboardRole,
+  type Party,
+  type Site,
+  type TileId,
+} from "@energy-manager/shared";
 import { api } from "../api/client";
 import { formatChf, formatKwh, formatKwhAuto, formatNumber } from "../lib/format";
 import { PALETTE, type Tone } from "../lib/palette";
@@ -25,10 +32,11 @@ import { rateAxisTicks } from "../lib/rateAxis";
 import { PeriodHeader } from "../components/PeriodHeader";
 import { InfoTip } from "../components/InfoTip";
 import { StatCard } from "../components/StatCard";
-import { LiveSection } from "../components/LiveSection";
-import { NeighbourSalesChart } from "../components/NeighbourSalesChart";
+import { useLiveTiles } from "../components/LiveSection";
+import { TileBoard } from "../components/TileBoard";
+import { useSalesTiles } from "../components/NeighbourSalesChart";
 import { EnergyFlowChart } from "../components/EnergyFlowChart";
-import { ConsumptionDashboard } from "./ConsumptionDashboard";
+import { useConsumptionTiles } from "./ConsumptionDashboard";
 import {
   MAX_HOURLY_DAYS,
   PERIODS_PER_YEAR,
@@ -84,7 +92,16 @@ const seriesNames = (unit: RevenueUnit, t: Translate) => ({
  * picks the view), with the site's figures: with one plant on the site they
  * are its figures, with several they are the plants' together.
  */
-export function PlantDashboard({ site, party }: { site: Site; party: Party }) {
+export function PlantDashboard({
+  site,
+  party,
+  roles,
+}: {
+  site: Site;
+  party: Party;
+  /** What the person looking is, which decides the tiles (see shared/dashboard.ts). */
+  roles: readonly DashboardRole[];
+}) {
   const t = useT();
   const profile = effectiveSensorProfile(party);
   const { from, to, granularity, mode, set: setPeriod } = useSelectedPeriod();
@@ -146,219 +163,219 @@ export function PlantDashboard({ site, party }: { site: Site; party: Party }) {
   // number does not show.
   const gainTone = (chf: number | undefined): Tone | undefined => (chf != null && chf > 0 ? "local" : undefined);
 
-  return (
-    <div className="space-y-6">
-      {/* The sun first: what the panels are doing this minute and how the
-          day has run hour by hour, before any money — with the feed-in rate
-          drawn in, since the owner is who it is paid to. The plant's own
-          picture where its live sensors are mapped, with a switch to the
-          vZEV's; otherwise the vZEV's alone, which any feed-in party has.
-          Absent entirely, not dashed out, while nothing live is configured. */}
-      <LiveSection
-        siteId={site.id}
-        owner
-        flow={profile.detailedLiveView ? "plant" : "vzev"}
-        partyId={party.id}
-        switchable={profile.detailedLiveView}
-        dayPartyId={party.id}
-        earnings
+  const periodNote =
+    granularity === "daily" || granularity === "hourly"
+      ? undefined
+      : granularity === "overall"
+        ? t("dash.overallNote", { days: inclusiveDays(from, to) })
+        : t("dash.periodNote", { unit, periods: PERIODS_PER_YEAR[granularity] });
+  const paybackNote = t("dash.paybackNote", {
+    unit,
+    annualised:
+      granularity === "overall"
+        ? t("dash.annualisedOverall", { days: inclusiveDays(from, to) })
+        : granularity === "yearly"
+          ? t("dash.annualisedYearly")
+          : t("dash.annualisedOther", {
+              periods: PERIODS_PER_YEAR[granularity],
+              units: t(PERIOD_UNITS[granularity]),
+            }),
+  });
+
+  // What the panels are doing this minute, with the feed-in rate drawn in,
+  // since the owner is who it is paid to. The plant's own picture where its
+  // live sensors are mapped, with a switch to the vZEV's; otherwise the
+  // vZEV's alone, which any feed-in party has.
+  const live = useLiveTiles({
+    siteId: site.id,
+    owner: true,
+    flow: profile.detailedLiveView ? "plant" : "vzev",
+    partyId: party.id,
+    switchable: profile.detailedLiveView,
+    dayPartyId: party.id,
+    earnings: true,
+  });
+  // The producer as a consumer: a producer draws too — at night, or from
+  // another plant — and is billed for it like anyone. Their own production
+  // joins the figures, so the whole of what the house used is in view.
+  const consumption = useConsumptionTiles({ siteId: site.id, partyId: party.id, ownProduction: true });
+  const sales = useSalesTiles({ siteId: site.id, from, to });
+
+  // The saving and the production are the sun's doing and wear its colour,
+  // the export the grid's.
+  const tiles: Partial<Record<TileId, ReactNode>> = {
+    ...live,
+    ...consumption.tiles,
+    ...sales,
+    "plant.gain": (
+      <StatCard
+        tone="sun"
+        label={t("dash.withBatteryTotal")}
+        // How the period divides the figures — worth knowing once.
+        hint={periodNote}
+        compare={vs((s) => s.totals.withBatteryChf)}
+        value={summary?.totals.withBatteryChf}
+        sub={avgOf(summary?.avgDaily.withBatteryChf)}
       />
+    ),
+    "plant.produced": (
+      <StatCard
+        tone="sun"
+        label={t("dash.produced")}
+        compare={vs((s) => s.energy.producedKwh)}
+        hint={t("dash.producedHint")}
+        value={summary?.energy.producedKwh}
+        format={kwh}
+        sub={
+          summary && summary.energy.batteryChargeKwh >= 0.05
+            ? t("dash.producedSub", { kwh: formatKwhAuto(summary.energy.batteryChargeKwh) })
+            : undefined
+        }
+      />
+    ),
+    "plant.exported": (
+      <StatCard
+        tone="grid"
+        label={t("dash.exported")}
+        compare={vs((s) => s.energy.exportedGridKwh + s.energy.exportedNeighbourKwh)}
+        hint={t("dash.exportedHint")}
+        value={summary ? summary.energy.exportedGridKwh + summary.energy.exportedNeighbourKwh : undefined}
+        format={kwh}
+        sub={
+          summary && summary.energy.exportedNeighbourKwh >= 0.05
+            ? t("dash.exportedSub", {
+                grid: formatKwhAuto(summary.energy.exportedGridKwh),
+                local: formatKwhAuto(summary.energy.exportedNeighbourKwh),
+              })
+            : undefined
+        }
+      />
+    ),
+    "plant.soldPrice": (
+      <StatCard
+        label={t("dash.soldPrice")}
+        compare={vs((s) => s.soldPricePerKwhChf)}
+        value={summary?.soldPricePerKwhChf}
+        format={(v) => ct(v)}
+        sub={
+          summary
+            ? t("dash.soldPriceSub", {
+                kwh: formatKwh(summary.sold.gridKwh + summary.sold.neighbourKwh + summary.sold.unpricedKwh, 0),
+                grid: summary.sold.gridKwh > 0 ? ct(summary.sold.gridChf / summary.sold.gridKwh) : "—",
+                local:
+                  summary.sold.neighbourKwh > 0 ? ct(summary.sold.neighbourChf / summary.sold.neighbourKwh) : "—",
+              }) +
+              (summary.sold.unpricedKwh >= 0.5
+                ? ` · ${t("dash.soldUnpriced", { kwh: formatKwh(summary.sold.unpricedKwh, 0) })}`
+                : "")
+            : undefined
+        }
+      />
+    ),
+    // The whole gain over every kWh that earned it — sold, or used in place
+    // of a purchase: what a kWh of this plant was worth on average, beside
+    // what a kWh sold fetched.
+    "plant.gainPerKwh": (
+      <StatCard
+        tone="sun"
+        label={t("dash.gainPerKwh")}
+        compare={vs((s) => s.gainPerKwhChf)}
+        hint={t("dash.gainPerKwhHint")}
+        value={summary?.gainPerKwhChf}
+        format={(v) => ct(v)}
+        sub={
+          summary
+            ? t("dash.gainPerKwhSub", {
+                kwh: formatKwh(
+                  summary.energy.usedKwh + summary.energy.exportedGridKwh + summary.energy.exportedNeighbourKwh,
+                  0,
+                ),
+                sold: formatKwh(summary.energy.exportedGridKwh + summary.energy.exportedNeighbourKwh, 0),
+                used: formatKwh(summary.energy.usedKwh, 0),
+              })
+            : undefined
+        }
+      />
+    ),
+    "plant.revenueChart": <RevenueBreakdownChart siteId={site.id} from={from} to={to} granularity={granularity} />,
+    // Where the energy went needs the plant's own counters — production,
+    // battery, own load — which only the detailed revenue option maps.
+    "plant.energyFlow": profile.detailedRevenue && (
+      <EnergyFlowChart siteId={site.id} from={from} to={to} granularity={granularity} />
+    ),
+    // The two savings the paybacks are projected from: what the panels alone
+    // saved, and what the battery added on top.
+    "payback.noBatteryGain": (
+      <StatCard
+        label={t("dash.noBatteryTotal")}
+        compare={vs((s) => s.totals.withoutBatteryChf)}
+        value={summary?.totals.withoutBatteryChf}
+        sub={avgOf(summary?.avgDaily.withoutBatteryChf)}
+      />
+    ),
+    "payback.batteryRevenue": (
+      <StatCard
+        tone={gainTone(summary?.totals.batteryRevenueChf)}
+        label={t("dash.batteryRevenue")}
+        compare={vs((s) => s.totals.batteryRevenueChf)}
+        hint={t("dash.batteryRevenueHint")}
+        value={summary?.totals.batteryRevenueChf}
+        sub={avgOf(summary?.avgDaily.batteryRevenueChf)}
+      />
+    ),
+    "payback.withBattery": (
+      <PaybackCard
+        label={t("dash.paybackWithBattery")}
+        hint={paybackNote}
+        years={summary?.payback.withBatteryYears}
+        breakeven={summary?.breakeven.withBatteryDate}
+      />
+    ),
+    "payback.noBattery": (
+      <PaybackCard
+        label={t("dash.paybackNoBattery")}
+        hint={paybackNote}
+        years={summary?.payback.withoutBatteryYears}
+        breakeven={summary?.breakeven.withoutBatteryDate}
+      />
+    ),
+    "payback.batteryOnly": (
+      <PaybackCard
+        label={t("dash.paybackBatteryOnly")}
+        hint={paybackNote}
+        years={summary?.payback.batteryOnlyYears}
+        breakeven={summary?.breakeven.batteryOnlyDate}
+      />
+    ),
+  };
 
-      {/* The period selector lives here rather than beside the page title:
-          nothing above this line answers to it. */}
-      <PeriodHeader title={t("dash.periodTitle")} intro={t("dash.periodIntro")}>
-        <PeriodControls
-          range={{ from, to }}
-          granularity={granularity}
-          mode={mode}
-          onChange={setPeriod}
-          dataRange={dataRange}
-          bounds={bounds}
-        />
-      </PeriodHeader>
-
-      {granularity === "hourly" && (
-        <p className="text-xs text-slate-500">{t("dash.hourlyCap", { days: MAX_HOURLY_DAYS })}</p>
-      )}
-
-      <section className="space-y-3">
-        <h2 className="text-sm font-medium text-slate-700">
-          {t("dash.kpi")}
-          {/* How the period divides the figures — worth knowing once, not
-              re-reading on every visit, so it lives behind the ⓘ. */}
-          {granularity !== "daily" && granularity !== "hourly" && (
-            <InfoTip
-              text={
-                granularity === "overall"
-                  ? t("dash.overallNote", { days: inclusiveDays(from, to) })
-                  : t("dash.periodNote", { unit, periods: PERIODS_PER_YEAR[granularity] })
-              }
-            />
+  return (
+    <TileBoard
+      siteId={site.id}
+      roles={roles}
+      personal
+      tiles={tiles}
+      periodHeader={
+        <PeriodHeader title={t("dash.periodTitle")} intro={t("dash.periodIntro")}>
+          <PeriodControls
+            range={{ from, to }}
+            granularity={granularity}
+            mode={mode}
+            onChange={setPeriod}
+            dataRange={dataRange}
+            bounds={bounds}
+          />
+        </PeriodHeader>
+      }
+      periodNotes={
+        <>
+          {granularity === "hourly" && (
+            <p className="text-xs text-slate-500">{t("dash.hourlyCap", { days: MAX_HOURLY_DAYS })}</p>
           )}
-        </h2>
-        {/* The plant's own figures only: what the system saved and the
-            energy behind it — what the panels generated and what left the
-            house — then the working figures. The saving and the production
-            are the sun's doing and wear its colour, the export the grid's.
-            What the vZEV earned sits with the sales to participants, the
-            producer's own consumption with their consumption chart, and the
-            saving without the battery and the battery's own revenue with
-            the payback they drive — each beside the figures it is made of. */}
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
-          <StatCard
-            tone="sun"
-            label={t("dash.withBatteryTotal")}
-            compare={vs((s) => s.totals.withBatteryChf)}
-            value={summary?.totals.withBatteryChf}
-            sub={avgOf(summary?.avgDaily.withBatteryChf)}
-          />
-          <StatCard
-            tone="sun"
-            label={t("dash.produced")}
-            compare={vs((s) => s.energy.producedKwh)}
-            hint={t("dash.producedHint")}
-            value={summary?.energy.producedKwh}
-            format={kwh}
-            sub={
-              summary && summary.energy.batteryChargeKwh >= 0.05
-                ? t("dash.producedSub", { kwh: formatKwhAuto(summary.energy.batteryChargeKwh) })
-                : undefined
-            }
-          />
-          <StatCard
-            tone="grid"
-            label={t("dash.exported")}
-            compare={vs((s) => s.energy.exportedGridKwh + s.energy.exportedNeighbourKwh)}
-            hint={t("dash.exportedHint")}
-            value={summary ? summary.energy.exportedGridKwh + summary.energy.exportedNeighbourKwh : undefined}
-            format={kwh}
-            sub={
-              summary && summary.energy.exportedNeighbourKwh >= 0.05
-                ? t("dash.exportedSub", {
-                    grid: formatKwhAuto(summary.energy.exportedGridKwh),
-                    local: formatKwhAuto(summary.energy.exportedNeighbourKwh),
-                  })
-                : undefined
-            }
-          />
-          <StatCard
-            label={t("dash.soldPrice")}
-            compare={vs((s) => s.soldPricePerKwhChf)}
-            value={summary?.soldPricePerKwhChf}
-            format={(v) => ct(v)}
-            sub={
-              summary
-                ? t("dash.soldPriceSub", {
-                    kwh: formatKwh(summary.sold.gridKwh + summary.sold.neighbourKwh + summary.sold.unpricedKwh, 0),
-                    grid: summary.sold.gridKwh > 0 ? ct(summary.sold.gridChf / summary.sold.gridKwh) : "—",
-                    local:
-                      summary.sold.neighbourKwh > 0 ? ct(summary.sold.neighbourChf / summary.sold.neighbourKwh) : "—",
-                  }) +
-                  (summary.sold.unpricedKwh >= 0.5
-                    ? ` · ${t("dash.soldUnpriced", { kwh: formatKwh(summary.sold.unpricedKwh, 0) })}`
-                    : "")
-                : undefined
-            }
-          />
-          {/* The whole gain over every kWh that earned it — sold, or used in
-              place of a purchase: what a kWh of this plant was worth on
-              average, beside what a kWh sold fetched. */}
-          <StatCard
-            tone="sun"
-            label={t("dash.gainPerKwh")}
-            compare={vs((s) => s.gainPerKwhChf)}
-            hint={t("dash.gainPerKwhHint")}
-            value={summary?.gainPerKwhChf}
-            format={(v) => ct(v)}
-            sub={
-              summary
-                ? t("dash.gainPerKwhSub", {
-                    kwh: formatKwh(
-                      summary.energy.usedKwh + summary.energy.exportedGridKwh + summary.energy.exportedNeighbourKwh,
-                      0,
-                    ),
-                    sold: formatKwh(summary.energy.exportedGridKwh + summary.energy.exportedNeighbourKwh, 0),
-                    used: formatKwh(summary.energy.usedKwh, 0),
-                  })
-                : undefined
-            }
-          />
-        </div>
-      </section>
-
-      <RevenueBreakdownChart siteId={site.id} from={from} to={to} granularity={granularity} />
-
-      {/* The producer as a consumer, right under what the plant earned: a
-          producer draws too — at night, or from another plant — and is
-          billed for it like anyone. Their consumer figures head the chart,
-          and their own production joins it, so the whole of what the house
-          used is in view. */}
-      <ConsumptionDashboard siteId={site.id} partyId={party.id} partyName={party.name} ownerView embedded ownProduction />
-
-      <NeighbourSalesChart siteId={site.id} from={from} to={to} />
-
-      {/* Where the energy went needs the plant's own counters — production,
-          battery, own load — which only the detailed revenue option maps. */}
-      {profile.detailedRevenue && (
-        <EnergyFlowChart siteId={site.id} from={from} to={to} granularity={granularity} />
-      )}
-
-      <section className="space-y-3">
-        <h2 className="text-sm font-medium text-slate-700">
-          {t("dash.payback")}
-          <InfoTip
-            text={t("dash.paybackNote", {
-              unit,
-              annualised:
-                granularity === "overall"
-                  ? t("dash.annualisedOverall", { days: inclusiveDays(from, to) })
-                  : granularity === "yearly"
-                    ? t("dash.annualisedYearly")
-                    : t("dash.annualisedOther", {
-                        periods: PERIODS_PER_YEAR[granularity],
-                        units: t(PERIOD_UNITS[granularity]),
-                      }),
-            })}
-          />
-        </h2>
-        {/* The two savings the categories below are projected from, beside
-            the whole system's in the KPI block above: what the panels alone
-            saved, and what the battery added on top. */}
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-          <StatCard
-            label={t("dash.noBatteryTotal")}
-            compare={vs((s) => s.totals.withoutBatteryChf)}
-            value={summary?.totals.withoutBatteryChf}
-            sub={avgOf(summary?.avgDaily.withoutBatteryChf)}
-          />
-          <StatCard
-            tone={gainTone(summary?.totals.batteryRevenueChf)}
-            label={t("dash.batteryRevenue")}
-            compare={vs((s) => s.totals.batteryRevenueChf)}
-            hint={t("dash.batteryRevenueHint")}
-            value={summary?.totals.batteryRevenueChf}
-            sub={avgOf(summary?.avgDaily.batteryRevenueChf)}
-          />
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <PaybackCard
-            label={t("dash.withBattery")}
-            years={summary?.payback.withBatteryYears}
-            breakeven={summary?.breakeven.withBatteryDate}
-          />
-          <PaybackCard
-            label={t("dash.noBattery")}
-            years={summary?.payback.withoutBatteryYears}
-            breakeven={summary?.breakeven.withoutBatteryDate}
-          />
-          <PaybackCard
-            label={t("dash.batteryOnlyShort")}
-            years={summary?.payback.batteryOnlyYears}
-            breakeven={summary?.breakeven.batteryOnlyDate}
-          />
-        </div>
-      </section>
-    </div>
+          {consumption.warnings}
+        </>
+      }
+    />
   );
 }
 
@@ -1483,17 +1500,22 @@ function RevenueBreakdownChart({
 
 function PaybackCard({
   label,
+  hint,
   years,
   breakeven,
 }: {
   label: string;
+  hint?: string;
   years?: number | null;
   breakeven?: string | null;
 }) {
   const t = useT();
   return (
     <div className="rounded-lg border bg-white p-4">
-      <p className="text-xs font-medium text-slate-500">{label}</p>
+      <p className="text-xs font-medium text-slate-500">
+        {label}
+        {hint && <InfoTip text={hint} />}
+      </p>
       <p className="mt-1 text-lg font-semibold text-slate-900">
         {years != null ? t("dash.years", { value: formatNumber(years, 1) }) : "—"}
       </p>

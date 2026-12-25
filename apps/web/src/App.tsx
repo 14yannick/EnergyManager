@@ -5,6 +5,7 @@ import { useSession } from "./lib/useIdentity";
 import { useProxy } from "./lib/useViewedParty";
 import { logoutHref } from "./lib/session";
 import { PeriodProvider } from "./lib/usePeriod";
+import { HeaderActionsProvider, HeaderActionsSlot } from "./lib/headerActions";
 import { LanguageSwitch } from "./components/LanguageSwitch";
 import { SkyIcon } from "./components/SkyIcon";
 import { ViewingAs } from "./components/ViewingAs";
@@ -21,7 +22,7 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   // `shrink-0` and `whitespace-nowrap`: below `xl` the nav has its own row
   // and scrolls sideways rather than squashing eight labels into two lines
   // each.
-  `shrink-0 whitespace-nowrap px-3 py-2 rounded-md text-sm font-medium ${
+  `shrink-0 whitespace-nowrap px-3 xl:px-2 2xl:px-3 py-2 rounded-md text-sm font-medium ${
     isActive ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
   }`;
 
@@ -82,7 +83,7 @@ function NavBar({ items }: { items: NavItem[] }) {
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [pathname]);
   return (
-    <nav className="order-last flex w-full gap-1 overflow-x-auto xl:order-none xl:w-auto xl:overflow-x-visible">
+    <nav className="order-last flex w-full gap-1 overflow-x-auto xl:order-none xl:w-auto xl:min-w-0">
       {items.map((item) => (
         <NavLink key={item.to} to={item.to} end={item.end} className={navLinkClass} title={t(item.hint)}>
           {t(item.label)}
@@ -184,6 +185,7 @@ export function App() {
 
   return (
     <PeriodProvider>
+      <HeaderActionsProvider>
       <div className="min-h-screen bg-slate-50">
       {/* Sticky: these pages are long tables, and losing the nav after one
           screen means scrolling back to the top to go anywhere. Kept out of
@@ -203,6 +205,8 @@ export function App() {
               beside the brand, so it is on screen whatever the page. */}
           {showNav && session.kind === "active" && <ViewingAs />}
           {showNav && <NavBar items={items} />}
+          {/* The page's own buttons, at the right end of the first row. */}
+          <HeaderActionsSlot />
         </div>
       </header>
 
@@ -241,6 +245,7 @@ export function App() {
         )}
       </main>
       </div>
+      </HeaderActionsProvider>
     </PeriodProvider>
   );
 }

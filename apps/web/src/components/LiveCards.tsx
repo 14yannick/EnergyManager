@@ -1,8 +1,9 @@
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { LiveEnergyView, VzevLiveView } from "@energy-manager/shared";
+import type { LiveEnergyView, TileId, VzevLiveView } from "@energy-manager/shared";
 import { api } from "../api/client";
 import { formatChf, formatKwh, formatNumber } from "../lib/format";
-import { useT } from "../i18n/context";
+import type { Translate } from "../i18n/context";
 import { StatCard } from "./StatCard";
 
 /**
@@ -32,15 +33,6 @@ export function useLiveView(siteId: string | null | undefined) {
     // Home Assistant and the browser.
     refetchInterval: 60 * 1000,
   });
-}
-
-/**
- * Whether there is a single live figure to show. Each card needs its own
- * entity configured, so a partial setup shows what it has — and an unset-up
- * site shows nothing at all rather than a row of dashes.
- */
-export function hasLiveCards(live: LiveEnergyView): boolean {
-  return live.configured && (live.exportW != null || live.pvW != null || dayOf(live) != null);
 }
 
 /**
@@ -101,17 +93,21 @@ export interface DayMoney {
   costChf: number | null;
 }
 
-export function LiveCards({
+/**
+ * The live figures, each a tile of the dashboard — and only those there is
+ * something to say in: each needs its own entity configured.
+ */
+export function liveCardTiles({
   live,
   own,
   money,
+  t,
 }: {
   live: LiveEnergyView;
   own?: OwnDraw | null;
   money?: DayMoney | null;
-}) {
-  const t = useT();
-  if (!hasLiveCards(live) && !own && !money) return null;
+  t: Translate;
+}): Partial<Record<TileId, ReactNode>> {
   const surplus = live.exportW != null && live.exportW >= SURPLUS_FLOOR_W;
   const day = live.configured ? dayOf(live) : null;
   // The feed-in sensor swings negative when the house is drawing from the
@@ -119,14 +115,12 @@ export function LiveCards({
   const exportW = live.exportW == null ? null : Math.max(live.exportW, 0);
   const exportNote =
     exportW == null ? null : `${t("party.live.exportingShort", { kw: kw(exportW) })} · ${t(surplus ? "party.live.exportingSub" : "party.live.exportingNone")}`;
-  return (
-    // Two abreast even on a phone: four figures in a column is a screen of
-    // scrolling for what fits in two rows.
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      {/* One tile for the plant: what it produces this instant, and under it
-          what leaves the house and whether that is a surplus worth using.
-          Without a PV sensor, the export becomes the headline instead. */}
-      {live.pvW != null ? (
+  return {
+    // One tile for the plant: what it produces this instant, and under it
+    // what leaves the house and whether that is a surplus worth using.
+    // Without a PV sensor, the export becomes the headline instead.
+    "live.power":
+      live.pvW != null ? (
         <StatCard
           tone="sun"
           label={t("party.live.pv")}
@@ -146,9 +140,9 @@ export function LiveCards({
             sub={t(surplus ? "party.live.exportingSub" : "party.live.exportingNone")}
           />
         )
-      )}
-      {/* The day so far, and what is still to come. */}
-      {day && (
+      ),
+    // The day so far, and what is still to come.
+    "live.today": day && (
         <StatCard
           tone="sun"
           label={t("party.live.madeToday")}
@@ -167,15 +161,13 @@ export function LiveCards({
             .filter(Boolean)
             .join(" · ")}
         />
-      )}
-      {/* The member's own meter: what it draws this instant, and what it
-          has drawn since midnight — the figure the day's bill is made of. */}
-      {/* The member's own consumption. The whole house where its load is
-          mapped — what it runs on, own production and battery included;
-          otherwise what the meter draws. Either way with the local part
-          underneath: for the house, everything that did not come from the
-          grid — own production, the battery, and what the vZEV supplied. */}
-      {own && (
+      ),
+    // The member's own consumption. The whole house where its load is
+    // mapped — what it runs on, own production and battery included;
+    // otherwise what the meter draws. Either way with the local part
+    // underneath: for the house, everything that did not come from the
+    // grid — own production, the battery, and what the vZEV supplied.
+    "live.consumption": own && (
         <StatCard
           label={t("party.live.drawing")}
           value={own.loadW ?? own.w}
@@ -200,10 +192,10 @@ export function LiveCards({
                 : undefined
           }
         />
-      )}
-      {/* Today in money: the producer's earnings, or a member's vZEV
-          advantage, with the day's consumption cost underneath. */}
-      {money && (
+      ),
+    // Today in money: the producer's earnings, or a member's vZEV
+    // advantage, with the day's consumption cost underneath.
+    "live.money": money && (
         <StatCard
           label={t(money.kind === "earning" ? "party.live.earningToday" : "party.live.advantageToday")}
           value={money.valueChf}
@@ -215,7 +207,6 @@ export function LiveCards({
               : undefined
           }
         />
-      )}
-    </div>
-  );
+      ),
+  };
 }

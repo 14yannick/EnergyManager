@@ -35,6 +35,7 @@ describe("route policy", () => {
       ["/api/parties/:id", "PATCH"],
       ["/api/parties/:partyId/sensors", "PUT"],
       ["/api/party-sensors/:id", "DELETE"],
+      ["/api/sites/:siteId/dashboard-settings", "PUT"],
       ["/api/billing/positions/:id", "DELETE"],
       ["/api/sites/:siteId/home-assistant/sync", "POST"],
     ];
@@ -86,9 +87,11 @@ describe("route policy", () => {
     }
   });
 
-  it("gives a participant no write anywhere at all", () => {
+  it("gives a participant no write but their own dashboard preferences", () => {
+    expect(isAllowed("participant", "/api/me/preferences", "PUT")).toBe(true);
     for (const url of policyRoutes) {
       for (const method of ["POST", "PATCH", "PUT", "DELETE"]) {
+        if (url === "/api/me/preferences" && method === "PUT") continue;
         expect(isAllowed("participant", url, method), `participant ${method} ${url}`).toBe(false);
       }
     }

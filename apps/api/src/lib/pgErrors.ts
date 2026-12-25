@@ -24,6 +24,11 @@ export function isUniqueViolation(err: unknown): boolean {
   return code(err) === "23505" || code(cause(err)) === "23505";
 }
 
+/** SQLSTATE 23503 = foreign_key_violation (e.g. a row for a site that does not exist). */
+export function isForeignKeyViolation(err: unknown): boolean {
+  return code(err) === "23503" || code(cause(err)) === "23503";
+}
+
 function constraintOf(err: unknown): string | undefined {
   const pick = (e: unknown) =>
     typeof e === "object" && e !== null && "constraint_name" in e

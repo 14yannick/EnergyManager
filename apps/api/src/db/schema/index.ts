@@ -9,3 +9,4 @@ export * from "./intervalMetrics.js";
 export * from "./gridTariffPositions.js";
 export * from "./invoices.js";
 export * from "./partySensors.js";
+export * from "./dashboards.js";

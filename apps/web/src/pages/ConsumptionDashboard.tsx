@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Bar,
@@ -10,17 +10,25 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { DailySavings, PartyConsumption, PartyConsumptionPeriod, PartyConsumptionWarning } from "@energy-manager/shared";
+import type {
+  DailySavings,
+  DashboardRole,
+  PartyConsumption,
+  PartyConsumptionPeriod,
+  PartyConsumptionWarning,
+  TileId,
+} from "@energy-manager/shared";
 import { api } from "../api/client";
 import { formatChf, formatKwh, formatKwhAuto } from "../lib/format";
 import { PALETTE } from "../lib/palette";
 import { useSelectedPeriod } from "../lib/usePeriod";
-import { useT, type MessageKey } from "../i18n/context";
+import { useT, type MessageKey, type Translate } from "../i18n/context";
 import { PeriodControls, useComparison } from "../components/PeriodControls";
 import { PeriodHeader } from "../components/PeriodHeader";
 import { InfoTip } from "../components/InfoTip";
 import { StatCard } from "../components/StatCard";
-import { LiveSection } from "../components/LiveSection";
+import { useLiveTiles } from "../components/LiveSection";
+import { TileBoard } from "../components/TileBoard";
 import {
   MAX_HOURLY_DAYS,
   PERIOD_UNIT,
@@ -37,11 +45,9 @@ import {
  * One party's consumption: how much came from the vZEV's own production
  * rather than the grid, and what being in the vZEV saved them.
  *
- * The dashboard of a member who does not feed in, and the lower half of a
- * producer's (see DashboardPage, which picks). `embedded` is the second
- * case: the live picture and the period controls are already on the page
- * above, so only the figures and the chart are drawn, under a heading that
- * names whose consumption this is.
+ * The dashboard of a member who does not feed in, and part of a producer's
+ * (see DashboardPage, which picks): the figures and the chart are tiles
+ * either way, and the board they land on differs.
  */
 
 type ChartUnit = "kwh" | "chf";
@@ -106,11 +112,6 @@ function usePartyConsumption(siteId: string, partyId: string, from: string, to: 
 }
 
 /**
- * The four figures of a party as a consumer: what the vZEV saved them, what
- * they used, how much of it was local, what it cost. On their own dashboard
- * these are the KPI block; on a producer's they join the plant's KPIs.
- */
-/**
  * The range's figures: four for anyone, a fifth for a producer. `own` is a
  * producer's plant over the range — their own production used at home,
  * which joins their consumption and their local share, and what the plant
@@ -155,16 +156,17 @@ interface KpiBefore {
   own: OwnRange | undefined;
 }
 
-function ConsumptionKpis({
+function consumptionFigureTiles({
   totals,
   own,
   before,
+  t,
 }: {
   totals: PartyConsumption["totals"] | undefined;
   own?: OwnRange;
   before?: KpiBefore | null;
-}) {
-  const t = useT();
+  t: Translate;
+}): Partial<Record<TileId, ReactNode>> {
   const ownKwh = own?.kwh;
   const totalKwh = totals ? (ownKwh ?? 0) + totals.localKwh + totals.gridKwh : 0;
   const share = totals ? localShare({ ...totals, ownKwh }) : null;
@@ -173,8 +175,8 @@ function ConsumptionKpis({
   const past = before ? figuresOf(before.totals, before.own) : null;
   const vs = (pick: (f: ReturnType<typeof figuresOf>) => number | null, points = false) =>
     before && past ? { label: before.label, value: before.totals ? pick(past) : null, points } : null;
-  return (
-    <>
+  return {
+    "consumption.saved": (
       <StatCard
         label={t("party.kpi.saved")}
         // The figure the page exists to answer, so it leads and stands out.
@@ -184,6 +186,8 @@ function ConsumptionKpis({
         value={totals?.savedChf}
         compare={vs((f) => f.saved)}
       />
+    ),
+    "consumption.total": (
       <StatCard
         label={t("party.kpi.total")}
         value={totals ? totalKwh : undefined}
@@ -201,10 +205,11 @@ function ConsumptionKpis({
             : undefined
         }
       />
-      {/* No kWh under it for a participant: the consumption card beside it
-          already gives the local kWh, and the share is the one thing this
-          adds. A producer's own production is named, since it is what makes
-          their share. */}
+    ),
+    // No kWh under it for a participant: the consumption tile already gives
+    // the local kWh, and the share is the one thing this adds. A producer's
+    // own production is named, since it is what makes their share.
+    "consumption.localShare": (
       <StatCard
         label={t("party.kpi.localShare")}
         value={share}
@@ -212,9 +217,10 @@ function ConsumptionKpis({
         format={(v) => `${v.toFixed(0)} %`}
         sub={ownKwh != null ? t("party.kpi.localShareSub", { own: formatKwhAuto(ownKwh) }) : undefined}
       />
-      {/* The other side of a producer's self-sufficiency: of what the
-          panels made, how much went out rather than running the house. */}
-      {own && (
+    ),
+    // The other side of a producer's self-sufficiency: of what the panels
+    // made, how much went out rather than running the house.
+    "consumption.exportShare": own && (
         <StatCard
           label={t("party.kpi.exportShare")}
           hint={t("party.kpi.exportShareHint")}
@@ -226,7 +232,8 @@ function ConsumptionKpis({
             produced: formatKwhAuto(own.producedKwh),
           })}
         />
-      )}
+      ),
+    "consumption.cost": (
       <StatCard
         label={t("party.kpi.cost")}
         value={totals?.rcpCostChf}
@@ -235,12 +242,13 @@ function ConsumptionKpis({
         // with, leaving the benefit to stand alone as the headline.
         sub={totals ? t("party.kpi.savedSub", { direct: formatChf(totals.directCostChf) }) : undefined}
       />
-      {/* A producer's two sides of the grid provider's bill, set against
-          each other: what the grid paid for the feed-in, less what the
-          household's consumption cost. The provider's own bill nets the
-          same two, so the figures can be checked against it — off only by
-          the difference between these sensors and the official meter. */}
-      {own && totals && (
+    ),
+    // A producer's two sides of the grid provider's bill, set against each
+    // other: what the grid paid for the feed-in, less what the household's
+    // consumption cost. The provider's own bill nets the same two, so the
+    // figures can be checked against it — off only by the difference between
+    // these sensors and the official meter.
+    "consumption.gridBalance": own && totals && (
         <StatCard
           label={t("party.kpi.gridBalance")}
           hint={t("party.kpi.gridBalanceHint")}
@@ -252,29 +260,23 @@ function ConsumptionKpis({
             cost: formatChf(totals.rcpCostChf),
           })}
         />
-      )}
-    </>
-  );
+      ),
+  };
 }
 
-export function ConsumptionDashboard({
+/**
+ * A party's consumption over the selected period, as tiles — for their own
+ * dashboard, and for a producer's, where it joins the plant's. With the
+ * party's own bounds for the period controls, and what the figures need
+ * said about them.
+ */
+export function useConsumptionTiles({
   siteId,
   partyId,
-  partyName,
-  ownerView,
-  proxied = false,
-  embedded = false,
   ownProduction = false,
 }: {
   siteId: string;
   partyId: string;
-  /** Shown until the figures, which carry the name too, have loaded. */
-  partyName: string;
-  /** An admin's or viewer's eyes: the feed-in rate may be drawn, and the vZEV's view is asked for this party by id. */
-  ownerView: boolean;
-  /** An admin or a viewer in this party's shoes: asked for by id, like the owner would, but shown what the party is shown. */
-  proxied?: boolean;
-  embedded?: boolean;
   /**
    * The party feeds in: their own production — used as it was made, or
    * from the battery — joins the chart, so the whole of what the house used
@@ -283,7 +285,7 @@ export function ConsumptionDashboard({
   ownProduction?: boolean;
 }) {
   const t = useT();
-  const { from, to, granularity, mode, set: setPeriod } = useSelectedPeriod();
+  const { from, to, granularity, set: setPeriod } = useSelectedPeriod();
 
   const query = usePartyConsumption(siteId, partyId, from, to, granularity);
   const data = query.data;
@@ -363,58 +365,11 @@ export function ConsumptionDashboard({
         own: ownProduction ? ownRangeOf(beforeOwn.data) : undefined,
       }
     : null;
-  const name = data?.partyName ?? partyName;
 
-  return (
-    <div className="space-y-6">
-      {/* Embedded in a producer's dashboard, the chart below carries the
-          heading; the live picture and the period controls are above. */}
-      {!embedded && (
-        <>
-          {/* Straight under the title: the one thing on this page that is
-              true only right now, so it should not need scrolling past to
-              reach. The feed-in rate would reveal the owner's revenue, so it
-              is drawn only for admin/viewer — same boundary as the
-              dynamic-tariffs and neighbours routes (see policy.ts). The
-              vZEV's picture is asked for the party in view: a participant's
-              own (the API knows who they are), or the one an admin picked. */}
-          <LiveSection
-            siteId={siteId}
-            owner={ownerView}
-            flow="vzev"
-            partyId={ownerView || proxied ? partyId : null}
-            dayPartyId={partyId}
-          />
-
-          {/* Nothing above this line answers to the period selector, so it
-              sits here. */}
-          <PeriodHeader title={t("party.periodTitle")} intro={t("party.periodIntro", { name })}>
-            <PeriodControls
-              range={{ from, to }}
-              granularity={granularity}
-              mode={mode}
-              onChange={setPeriod}
-              dataRange={dataRange}
-              bounds={bounds}
-            />
-          </PeriodHeader>
-
-          {granularity === "hourly" && (
-            <p className="text-xs text-slate-500">{t("dash.hourlyCap", { days: MAX_HOURLY_DAYS })}</p>
-          )}
-        </>
-      )}
-
-      {data?.warnings.map((w) => (
-        <p key={w} className="rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
-          {t(WARNING_TEXT[w])}
-        </p>
-      ))}
-
+  const tiles: Partial<Record<TileId, ReactNode>> = {
+    ...consumptionFigureTiles({ totals, own, before, t }),
+    "consumption.chart": (
       <ConsumptionChart
-        totals={totals}
-        own={own}
-        before={before}
         comparison={comparison && beforeSeries ? { label: comparison.label, series: beforeSeries } : null}
         periods={data?.periods ?? []}
         ownUse={ownUse}
@@ -423,10 +378,83 @@ export function ConsumptionDashboard({
         granularity={granularity}
         empty={!!data && totalKwh === 0 && !(ownUse && [...ownUse.values()].some((o) => o.kwh > 0))}
       />
-    </div>
-  );
+    ),
+  };
+  const warnings = (data?.warnings ?? []).map((w) => (
+    <p key={w} className="rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
+      {t(WARNING_TEXT[w])}
+    </p>
+  ));
+  return { tiles, warnings, partyName: data?.partyName, bounds, dataRange };
 }
 
+/** The dashboard of a member who does not feed in, or of anyone seen as one. */
+export function ConsumptionDashboard({
+  siteId,
+  partyId,
+  partyName,
+  ownerView,
+  proxied = false,
+  roles,
+}: {
+  siteId: string;
+  partyId: string;
+  /** Shown until the figures, which carry the name too, have loaded. */
+  partyName: string;
+  /** An admin's or viewer's eyes: the feed-in rate may be drawn, and the vZEV's view is asked for this party by id. */
+  ownerView: boolean;
+  /** An admin or a viewer in this party's shoes: asked for by id, like the owner would, but shown what the party is shown. */
+  proxied?: boolean;
+  /** What the person looking is, which decides the tiles (see shared/dashboard.ts). */
+  roles: readonly DashboardRole[];
+}) {
+  const t = useT();
+  const { from, to, granularity, mode, set: setPeriod } = useSelectedPeriod();
+  const consumption = useConsumptionTiles({ siteId, partyId });
+  // The feed-in rate would reveal the owner's revenue, so it is drawn only
+  // for admin/viewer — same boundary as the dynamic-tariffs and neighbours
+  // routes (see policy.ts). The vZEV's picture is asked for the party in
+  // view: a participant's own (the API knows who they are), or the one an
+  // admin picked.
+  const live = useLiveTiles({
+    siteId,
+    owner: ownerView,
+    flow: "vzev",
+    partyId: ownerView || proxied ? partyId : null,
+    dayPartyId: partyId,
+  });
+  const name = consumption.partyName ?? partyName;
+
+  return (
+    <TileBoard
+      siteId={siteId}
+      roles={roles}
+      // In somebody's shoes the board is theirs to arrange, not the visitor's.
+      personal={!proxied}
+      tiles={{ ...live, ...consumption.tiles }}
+      periodHeader={
+        <PeriodHeader title={t("party.periodTitle")} intro={t("party.periodIntro", { name })}>
+          <PeriodControls
+            range={{ from, to }}
+            granularity={granularity}
+            mode={mode}
+            onChange={setPeriod}
+            dataRange={consumption.dataRange}
+            bounds={consumption.bounds}
+          />
+        </PeriodHeader>
+      }
+      periodNotes={
+        <>
+          {granularity === "hourly" && (
+            <p className="text-xs text-slate-500">{t("dash.hourlyCap", { days: MAX_HOURLY_DAYS })}</p>
+          )}
+          {consumption.warnings}
+        </>
+      }
+    />
+  );
+}
 
 interface ChartRow extends PartyConsumptionPeriod {
   label: string;
@@ -451,9 +479,6 @@ interface ChartRow extends PartyConsumptionPeriod {
 const hatchId = (key: "grid" | "fixed" | "own") => `directHatch-${key}`;
 
 function ConsumptionChart({
-  totals,
-  own,
-  before,
   comparison,
   periods,
   ownUse,
@@ -462,12 +487,6 @@ function ConsumptionChart({
   granularity,
   empty,
 }: {
-  /** The range's totals, for the four figures that head the chart. */
-  totals: PartyConsumption["totals"] | undefined;
-  /** A producer's plant over the range; undefined for a party without a plant. */
-  own?: OwnRange;
-  /** The comparison period's figures, when one is chosen. */
-  before?: KpiBefore | null;
   /** The comparison period per chart period, matched by position, for the grey bars. */
   comparison?: { label: string; series: Array<{ chf: number; kwh: number }> } | null;
   periods: PartyConsumptionPeriod[];
@@ -560,16 +579,6 @@ function ConsumptionChart({
           }
         />
       </h2>
-
-      {/* The range's four figures first, the bars that make them up below:
-          one section for what this party consumed and what it cost. Two
-          abreast even on a phone: four figures in a column is a screen of
-          scrolling for what fits in two rows. */}
-      {/* A producer's six figures sit three abreast in two rows; a member's
-          four in one. */}
-      <div className={`grid grid-cols-2 gap-3 ${own ? "xl:grid-cols-3" : "xl:grid-cols-4"}`}>
-        <ConsumptionKpis totals={totals} own={own} before={before} />
-      </div>
 
       <div className="rounded-lg border bg-white p-4">
         <div className="flex flex-wrap items-center gap-4">

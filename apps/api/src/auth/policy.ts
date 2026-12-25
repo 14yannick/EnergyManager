@@ -21,6 +21,13 @@ const PARTICIPANT_READ = ["admin", "viewer", "participant"] as const;
  */
 const POLICY: Readonly<Record<string, Partial<Record<Method, readonly Role[]>>>> = {
   "/api/me": { GET: PARTICIPANT_READ },
+  // How the caller likes their dashboard. The one thing a participant may
+  // write: it is keyed by their own verified address, and it is only ever a
+  // choice among the tiles their roles allow (see shared/dashboard.ts).
+  "/api/me/preferences": { GET: PARTICIPANT_READ, PUT: PARTICIPANT_READ },
+  // Which role sees which tile. Everyone's dashboard needs it to draw
+  // itself; what each tile's figures need is guarded on their own routes.
+  "/api/sites/:siteId/dashboard-settings": { GET: PARTICIPANT_READ, PUT: ADMIN },
 
   "/api/sites": { GET: READ, POST: ADMIN },
   "/api/sites/:id": { PATCH: ADMIN },
@@ -68,7 +75,8 @@ const POLICY: Readonly<Record<string, Partial<Record<Method, readonly Role[]>>>>
   "/api/home-assistant/dynamic-tariff-entities": { GET: READ },
   "/api/home-assistant/sensors": { GET: READ },
   // The participants' live view — this is the one Home Assistant route they
-  // reach, and it carries site-level power only, never anyone's own figures.
+  // reach, and it carries site-level power only: the producer's own
+  // household is taken out of their answer (see participantView.ts).
   "/api/sites/:siteId/home-assistant/live": { GET: PARTICIPANT_READ },
   // The same instant from the participant's side: the plants summed, their
   // own draw, and the other participants' only ever as one total.

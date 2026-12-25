@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { formatChf, formatKwh, formatNumber } from "../lib/format";
 import {
@@ -10,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { NeighbourSale } from "@energy-manager/shared";
+import type { NeighbourSale, TileId } from "@energy-manager/shared";
 import { api } from "../api/client";
 import { PALETTE, type Tone } from "../lib/palette";
 import { useT } from "../i18n/context";
@@ -28,8 +29,8 @@ import { axisTick } from "../lib/periods";
  * local sales pay off with, and a stack of participants per period would bury
  * the comparison it exists for. The table carries the gain itself.
  *
- * Two figures head the section: what the vZEV earned net over the range,
- * and what participants still owe — the result of these sales, and the
+ * Two figures go with it, tiles of their own: what the vZEV earned net over
+ * the range, and what participants still owe — the result of these sales, and the
  * money from them that has not yet come in.
  */
 
@@ -43,7 +44,15 @@ const EXPORT_HATCH = "neighbourExportHatch";
 const chf = (v: number) => `${formatChf(v)} CHF`;
 const ctPerKwh = (chfPerKwh: number, unit: string) => `${formatNumber(chfPerKwh * 100, 1)} ${unit}`;
 
-export function NeighbourSalesChart({ siteId, from, to }: { siteId: string; from: string; to: string }) {
+export function useSalesTiles({
+  siteId,
+  from,
+  to,
+}: {
+  siteId: string;
+  from: string;
+  to: string;
+}): Partial<Record<TileId, ReactNode>> {
   const t = useT();
   const query = useQuery({
     queryKey: ["savings-neighbours", siteId, from, to],
@@ -91,27 +100,16 @@ export function NeighbourSalesChart({ siteId, from, to }: { siteId: string; from
   const barSize = Math.max(18, Math.min(56, Math.round(360 / Math.max(parties.length, 1))));
 
   // A range with nobody to sell to — before the neighbours joined — gets no
-  // section at all, rather than one saying there was nothing to sell.
-  if (data && data.memberCount === 0) return null;
+  // tiles at all, rather than ones saying there was nothing to sell.
+  if (data && data.memberCount === 0) return {};
 
-  return (
+  const chart = (
     <section className="space-y-3">
       <div>
         <h2 className="text-sm font-medium text-slate-700">
           {t("dash.neighbours")}
           <InfoTip text={t("dash.neighboursNote")} />
         </h2>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatCard
-          tone={gainTone(netEarningChf)}
-          label={t("dash.netEarning")}
-          hint={t("dash.netEarningHint")}
-          value={netEarningChf}
-          compare={netEarningCompare}
-        />
-        <StatCard label={t("dash.openInvoices")} hint={t("dash.openInvoicesHint")} value={openInvoicesChf} />
       </div>
 
       <div className="space-y-4 rounded-lg border bg-white p-4">
@@ -230,6 +228,22 @@ export function NeighbourSalesChart({ siteId, from, to }: { siteId: string; from
       </div>
     </section>
   );
+
+  return {
+    "sales.netEarning": (
+      <StatCard
+        tone={gainTone(netEarningChf)}
+        label={t("dash.netEarning")}
+        hint={t("dash.netEarningHint")}
+        value={netEarningChf}
+        compare={netEarningCompare}
+      />
+    ),
+    "sales.openInvoices": (
+      <StatCard label={t("dash.openInvoices")} hint={t("dash.openInvoicesHint")} value={openInvoicesChf} />
+    ),
+    "sales.chart": chart,
+  };
 }
 
 function SaleTooltip({ active, payload }: { active?: boolean; payload?: Array<{ payload: NeighbourSale }> }) {
