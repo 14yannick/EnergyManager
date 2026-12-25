@@ -203,7 +203,8 @@ const tileListSchema = z.array(tileIdSchema).max(200);
 /** Refuses to give a role a tile it can never have, rather than storing a tick that does nothing. */
 export const dashboardSettingsSchema = z
   .object({
-    tiles: z.record(z.enum(DASHBOARD_ROLES), z.record(z.string(), z.boolean())),
+    // Partial: only the roles that depart from the defaults are sent.
+    tiles: z.partialRecord(z.enum(DASHBOARD_ROLES), z.record(z.string(), z.boolean())),
     order: tileListSchema,
   })
   .superRefine((value, ctx) => {

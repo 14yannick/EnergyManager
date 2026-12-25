@@ -42,6 +42,8 @@ export const tariffPeriodInputSchema = z
     path: ["rateChfPerKwh"],
   });
 export type TariffPeriodInput = z.infer<typeof tariffPeriodInputSchema>;
+/** What the form holds before it is checked: a rate still as typed. */
+export type TariffPeriodFormValues = z.input<typeof tariffPeriodInputSchema>;
 
 export const tariffSurchargeInputSchema = z
   .object({

@@ -15,26 +15,26 @@
   },
   "dependencies": {
     "@energy-manager/shared": "workspace:*",
-    "@fastify/cors": "^10.0.1",
-    "@fastify/multipart": "^9.0.1",
-    "csv-parse": "^5.5.6",
-    "drizzle-orm": "^0.45.2",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/multipart": "^10.1.10",
+    "csv-parse": "^7.0.3",
+    "drizzle-orm": "^0.45.4",
     "exceljs": "^4.4.0",
-    "fastify": "^5.0.0",
+    "fastify": "^5.12.10",
     "googleapis": "^181.0.0",
-    "jose": "^6.2.12",
+    "jose": "^6.3.1",
     "jszip": "^3.10.2",
     "pdfkit": "^0.20.2",
-    "postgres": "^3.4.5",
-    "swissqrbill": "^4.4.1",
-    "zod": "^3.23.8"
+    "postgres": "^3.4.11",
+    "swissqrbill": "^4.4.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^22.7.5",
-    "@types/pdfkit": "^0.17.6",
-    "drizzle-kit": "^0.31.10",
-    "tsx": "^4.19.1",
-    "typescript": "^5.6.3",
-    "vitest": "^2.1.3"
+    "@types/node": "^26.6.12",
+    "@types/pdfkit": "^0.17.7",
+    "drizzle-kit": "^0.31.11",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }

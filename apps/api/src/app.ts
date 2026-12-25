@@ -25,7 +25,8 @@ import { registerAuth } from "./auth/plugin.js";
 export async function buildApp() {
   const app = Fastify({ logger: true });
 
-  await app.register(cors, { origin: true });
+  // The methods are spelled out: the plugin's own default stops at POST.
+  await app.register(cors, { origin: true, methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE"] });
   await app.register(multipart, { limits: { fileSize: 50 * 1024 * 1024 } });
 
   app.get("/api/health", async () => ({ status: "ok" }));

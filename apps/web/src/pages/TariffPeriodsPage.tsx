@@ -7,6 +7,7 @@ import {
   tariffSurchargeInputSchema,
   type TariffKind,
   type TariffPeriod,
+  type TariffPeriodFormValues,
   type TariffPeriodInput,
   type TariffPricingMode,
   type TariffSurcharge,
@@ -42,7 +43,7 @@ export function TariffPeriodsPage() {
 
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  const { register, handleSubmit, reset, formState, watch } = useForm<TariffPeriodInput>({
+  const { register, handleSubmit, reset, formState, watch } = useForm<TariffPeriodFormValues, unknown, TariffPeriodInput>({
     resolver: zodResolver(tariffPeriodInputSchema),
     defaultValues: { kind: "purchase", pricingMode: "flat" },
   });
@@ -65,7 +66,7 @@ export function TariffPeriodsPage() {
       pricingMode: p.pricingMode,
       // "" rather than undefined so switching from a period that had a rate to
       // one that doesn't actually clears the input.
-      rateChfPerKwh: (p.rateChfPerKwh ?? "") as unknown as number,
+      rateChfPerKwh: p.rateChfPerKwh ?? "",
       label: p.label ?? "",
     });
   }
